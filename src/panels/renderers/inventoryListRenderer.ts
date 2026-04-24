@@ -45,6 +45,7 @@ export function buildInventoryRows(
 
     return {
       id: id || String(idx),
+      meta: { clickable: "1" },
       cells: [
         { kind: "text" as const, value: id.length > 8 ? id.slice(0, 8) + "…" : id },
         { kind: "text" as const, value: name },
