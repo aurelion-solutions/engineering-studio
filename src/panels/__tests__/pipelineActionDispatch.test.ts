@@ -10,7 +10,7 @@ function makeDeps(overrides: Partial<PipelineActionDeps> = {}): PipelineActionDe
   const calls = { showInfo: [] as string[], showError: [] as string[], logError: [] as string[], refreshCount: 0 };
   return {
     cancelFn: async (_runId: string): Promise<CancelPipelineRunResponseFromApi> =>
-      ({ run_id: _runId, status: "cancelled" }),
+      ({ run_id: _runId, status: "cancelled", sync: true }),
     retryFn: async (_runId: string): Promise<RetryPipelineRunResponseFromApi> =>
       ({ run_id: "new-run-id-abc", retry_of_run_id: _runId, status: "pending", pipeline_name: "pipe", pipeline_version: 1 }),
     confirm: async (_msg: string) => true,
@@ -29,7 +29,7 @@ describe("dispatchPipelineAction", () => {
     const deps = makeDeps({
       cancelFn: async (id) => {
         cancelledId = id;
-        return { run_id: id, status: "cancelled" };
+        return { run_id: id, status: "cancelled", sync: true };
       },
     });
     const msg: PipelineActionMsg = { verb: "cancel", runId: "run-abc-123" };
@@ -58,7 +58,7 @@ describe("dispatchPipelineAction", () => {
     let cancelCalled = false;
     const deps = makeDeps({
       confirm: async (_msg: string) => false,
-      cancelFn: async (id) => { cancelCalled = true; return { run_id: id, status: "cancelled" }; },
+      cancelFn: async (id) => { cancelCalled = true; return { run_id: id, status: "cancelled", sync: true }; },
     });
     const msg: PipelineActionMsg = { verb: "cancel", runId: "run-ghi-789" };
     await dispatchPipelineAction(deps, msg);

@@ -110,6 +110,11 @@ export function isOpenDetailPanelArg(v: unknown): v is PanelOpenArgs {
       return true;
     case "pipelineDefinitionDetail":
       return typeof r["name"] === "string";
+    case "cartridge":
+      return typeof r["cartridgeId"] === "string"
+        && typeof r["label"] === "string";
+    case "workers":
+      return true;
     default:
       return false;
   }

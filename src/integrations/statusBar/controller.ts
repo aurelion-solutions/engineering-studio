@@ -27,6 +27,12 @@ export interface StatusBarState {
 export class StatusBarController implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private disposed = false;
+  private lastState: StatusBarState = { total: 0, unreachable: false };
+  // Tracks whether the user is currently looking at the Aurelion
+  // activity container (any of our tree views is visible). When false
+  // the item is hidden regardless of data state so the footer doesn't
+  // pollute the workbench while the user is in another extension.
+  private activityActive = false;
 
   constructor(options: StatusBarControllerOptions) {
     this.item = vscode.window.createStatusBarItem(
@@ -44,26 +50,50 @@ export class StatusBarController implements vscode.Disposable {
    * Redraws the status bar item based on the provided state.
    *
    * Rules (in evaluation order):
-   *  1. `unreachable === true` → warning background, regardless of total.
-   *  2. `total === 0 && !unreachable` → hide the item (no useful info to show).
-   *  3. Otherwise → show connector counts with normal background.
+   *  1. `activityActive === false` → hide. The user is in a different
+   *     activity container; the footer stays out of their way.
+   *  2. `unreachable === true` → warning background, regardless of total.
+   *  3. `total === 0 && !unreachable` → hide the item (no useful info to show).
+   *  4. Otherwise → show connector counts with normal background.
    *
    * `offline` is derived as `total - online`; there is no separate `offline` field
    * in `StatusBarState` (C-3 from architecture-guardian review).
    */
   update(state: StatusBarState): void {
+    this.lastState = state;
+    this.render();
+  }
+
+  /**
+   * Signal whether the Aurelion activity container is currently in
+   * focus (any of our tree views visible). Hides the footer outside
+   * of it so the user only sees Aurelion's status while they are
+   * actually working with the extension.
+   */
+  setActivityActive(active: boolean): void {
+    if (this.activityActive === active) {
+      return;
+    }
+    this.activityActive = active;
+    this.render();
+  }
+
+  private render(): void {
     if (this.disposed) {
       return;
     }
-
-    const { total, unreachable } = state;
+    if (!this.activityActive) {
+      this.item.hide();
+      return;
+    }
+    const { total, unreachable } = this.lastState;
 
     if (unreachable) {
-      this.item.text = "$(warning) Aurelion kernel unreachable";
+      this.item.text = "$(warning) Aurelion backplane unreachable";
       this.item.backgroundColor = new vscode.ThemeColor(
         "statusBarItem.warningBackground",
       );
-      this.item.tooltip = "Kernel unreachable — click to open Applications view";
+      this.item.tooltip = "Backplane unreachable — click to open Applications view";
       this.item.show();
       return;
     }

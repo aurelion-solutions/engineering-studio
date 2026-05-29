@@ -1,112 +1,49 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { INVENTORY_CATEGORIES } from "../inventoryCategories";
+import { INVENTORY_CATEGORIES, flattenOrgUnitsTree } from "../inventoryCategories";
 
 describe("INVENTORY_CATEGORIES", () => {
-  it("has exactly 14 unique keys", () => {
-    assert.equal(INVENTORY_CATEGORIES.length, 14);
+  it("has exactly 6 unique keys", () => {
+    assert.equal(INVENTORY_CATEGORIES.length, 6);
     const keys = INVENTORY_CATEGORIES.map((c) => c.key);
     const unique = new Set(keys);
-    assert.equal(unique.size, 14, "All keys must be unique");
+    assert.equal(unique.size, 6, "All keys must be unique");
   });
 
-  it("does not contain accessArtifacts, accessFacts, or accounts keys", () => {
+  it("contains the live inventory keys backed by aurelion-backplane", () => {
     const keys = INVENTORY_CATEGORIES.map((c) => c.key);
-    assert.ok(!keys.includes("accessArtifacts" as never), "accessArtifacts must be removed");
-    assert.ok(!keys.includes("accessFacts" as never), "accessFacts must be removed");
-    assert.ok(!keys.includes("accounts" as never), "accounts must be replaced by accountState");
+    assert.deepEqual(keys, [
+      "customers",
+      "principals",
+      "persons",
+      "workloads",
+      "orgUnits",
+      "employeeRecords",
+    ]);
   });
 
-  it("contains accessState category with 3 tabs", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accessState");
-    assert.ok(cat !== undefined, "accessState must be present");
-    assert.ok(cat.tabs !== undefined, "accessState must have tabs");
-    assert.equal(cat.tabs.length, 3, "accessState must have exactly 3 tabs");
-    const tabKeys = cat.tabs.map((t) => t.key);
-    assert.deepEqual(tabKeys, ["list", "incoming", "outgoing"]);
-  });
-
-  it("accessState tabs have correct labels", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accessState");
-    assert.ok(cat?.tabs !== undefined);
-    const labels = cat.tabs.map((t) => t.label);
-    assert.deepEqual(labels, ["List", "Incoming", "Outgoing"]);
-  });
-
-  it("accessState tabs have valid fetcherNames", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accessState");
-    assert.ok(cat?.tabs !== undefined);
-    for (const tab of cat.tabs) {
-      assert.ok(
-        typeof tab.fetcherName === "string" && tab.fetcherName.length > 0,
-        `Tab ${tab.key} must have a non-empty fetcherName`,
-      );
+  it("does not contain retired Python-kernel categories", () => {
+    const keys = INVENTORY_CATEGORIES.map((c) => c.key);
+    for (const dead of [
+      "subjects",
+      "employees",
+      "employments",
+      "nhi",
+      "accountState",
+      "accessState",
+      "resources",
+      "artifactBindings",
+      "initiatives",
+      "ownershipAssignments",
+      "accessUsageFacts",
+      "threatFacts",
+    ]) {
+      assert.ok(!keys.includes(dead as never), `${dead} must be removed`);
     }
   });
 
-  it("contains accountState category with 3 tabs", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-    assert.ok(cat !== undefined, "accountState must be present");
-    assert.ok(cat.tabs !== undefined, "accountState must have tabs");
-    assert.equal(cat.tabs.length, 3, "accountState must have exactly 3 tabs");
-    const tabKeys = cat.tabs.map((t) => t.key);
-    assert.deepEqual(tabKeys, ["list", "incoming", "outgoing"]);
-  });
-
-  it("accountState label is 'Accounts'", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-    assert.equal(cat?.label, "Accounts");
-  });
-
-  it("accountState tabs have correct labels", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-    assert.ok(cat?.tabs !== undefined);
-    const labels = cat.tabs.map((t) => t.label);
-    assert.deepEqual(labels, ["List", "Incoming", "Outgoing"]);
-  });
-
-  it("accountState tabs have correct fetcherNames", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-    assert.ok(cat?.tabs !== undefined);
-    assert.equal(cat.tabs[0].fetcherName, "fetchAccountsForState");
-    assert.equal(cat.tabs[1].fetcherName, "fetchAccountIncomingDeltaItems");
-    assert.equal(cat.tabs[2].fetcherName, "fetchAccountOutgoingPlanItems");
-  });
-
-  it("accountState list tab has 7 richHeaders, Application first", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-    assert.ok(cat?.tabs !== undefined);
-    const listTab = cat.tabs.find((t) => t.key === "list");
-    assert.ok(listTab !== undefined);
-    assert.equal(listTab.richHeaders.length, 7);
-    assert.equal(listTab.richHeaders[0], "Application");
-    assert.equal(listTab.richHeaders[1], "Username");
-    assert.equal(listTab.richHeaders[2], "Status");
-  });
-
-  it("accountState incoming tab has 5 richHeaders, Application first", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-    assert.ok(cat?.tabs !== undefined);
-    const incomingTab = cat.tabs.find((t) => t.key === "incoming");
-    assert.ok(incomingTab !== undefined);
-    assert.equal(incomingTab.richHeaders.length, 5);
-    assert.equal(incomingTab.richHeaders[0], "Application");
-    assert.equal(incomingTab.richHeaders[1], "Op");
-  });
-
-  it("accountState outgoing tab has 7 richHeaders, Application first", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-    assert.ok(cat?.tabs !== undefined);
-    const outgoingTab = cat.tabs.find((t) => t.key === "outgoing");
-    assert.ok(outgoingTab !== undefined);
-    assert.equal(outgoingTab.richHeaders.length, 7);
-    assert.equal(outgoingTab.richHeaders[0], "Application");
-    assert.equal(outgoingTab.richHeaders[1], "Kind");
-  });
-
-  it("regular categories have non-empty fetcherName", () => {
+  it("every category has a non-empty fetcherName", () => {
     for (const cat of INVENTORY_CATEGORIES) {
-      if (cat.key === "accessState" || cat.key === "accountState") { continue; }
       assert.ok(
         typeof cat.fetcherName === "string" && cat.fetcherName.length > 0,
         `Category ${cat.key} must have a non-empty fetcherName`,
@@ -114,53 +51,28 @@ describe("INVENTORY_CATEGORIES", () => {
     }
   });
 
-  it("accessState tab columns.name returns string for sample rows", () => {
-    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "accessState");
-    assert.ok(cat?.tabs !== undefined);
-
-    const listRow = { id: "fact-1", subject_id: "subj-1", action: "read", effect: "allow", created_at: "2024-01-01" };
-    const incomingRow = { id: "delta-1", run_id: "run-1", entity_type: "account", operation: "add", status: "pending", subject_id: "subj-1", created_at: "2024-01-01" };
-    const outgoingRow = { id: "item-1", plan_id: "plan-1", kind: "grant_role", application: "aws", target_descriptor: { role: "admin" }, execution_status: "proposed", created_at: "2024-01-01" };
-
-    const sampleByTab: Record<string, unknown> = {
-      list: listRow,
-      incoming: incomingRow,
-      outgoing: outgoingRow,
-    };
-
-    for (const tab of cat.tabs) {
-      const row = sampleByTab[tab.key];
-      let name = "";
-      try {
-        name = tab.columns.name(row);
-      } catch {
-        assert.fail(`Tab ${tab.key} columns.name threw on sample row`);
-      }
-      assert.ok(typeof name === "string", `Tab ${tab.key} columns.name must return string`);
-    }
-  });
-
-  it("regular category columns.name returns string for sample row", () => {
+  it("category columns.name returns string for a sample row", () => {
     const sampleRow = {
       id: "id-001",
       external_id: "ext-001",
-      username: "user001",
-      subject_id: "subj-001",
-      artifact_id: "art-001",
-      access_fact_id: "fact-001",
-      kind: "employee",
-      nhi_kind: "service_account",
+      full_name: "Sample Name",
+      name: "Sample",
+      code: "active",
+      person_id: "person-001",
+      kind: "employment",
       status: "active",
+      is_locked: false,
+      is_internal: false,
+      start_date: "2024-01-01",
+      end_date: null,
+      owner_employment_id: "emp-001",
+      application_id: "app-001",
       plan_tier: "pro",
-      risk_score: 0.5,
-      usage_count: 5,
-      employee_id: "emp-001",
+      tenant_role: "owner",
       created_at: "2024-01-01T00:00:00Z",
       updated_at: "2024-06-01T00:00:00Z",
-      ingested_at: "2024-05-01T00:00:00Z",
     };
     for (const cat of INVENTORY_CATEGORIES) {
-      if (cat.key === "accessState" || cat.key === "accountState") { continue; }
       let name = "";
       try {
         name = cat.columns.name(sampleRow);
@@ -172,5 +84,58 @@ describe("INVENTORY_CATEGORIES", () => {
         `Category ${cat.key} columns.name should return a string`,
       );
     }
+  });
+
+  it("principals desc surfaces kind, status and lock flag", () => {
+    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "principals");
+    assert.ok(cat !== undefined);
+    const open = cat.columns.desc({ kind: "employment", status: "active", is_locked: false });
+    assert.equal(open, "employment / active");
+    const locked = cat.columns.desc({ kind: "workload", status: "expired", is_locked: true });
+    assert.equal(locked, "workload / expired [locked]");
+  });
+
+  it("orgUnits name indents children by _depth with nbsp", () => {
+    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "orgUnits");
+    assert.ok(cat !== undefined);
+    const NBSP = " ";
+    const indent = (n: number): string => NBSP.repeat(4 * n);
+    assert.equal(cat.columns.name({ name: "Root",          _depth: 0 }), "Root");
+    assert.equal(cat.columns.name({ name: "R&D",           _depth: 1 }), indent(0) + "└─ R&D");
+    assert.equal(cat.columns.name({ name: "Dev Product X", _depth: 2 }), indent(1) + "└─ Dev Product X");
+    assert.equal(cat.columns.name({ name: "Frontend",      _depth: 3 }), indent(2) + "└─ Frontend");
+  });
+
+  it("flattenOrgUnitsTree produces DFS order and stamps _depth", () => {
+    const root  = { id: "1", name: "Root",     parent_id: null };
+    const a     = { id: "2", name: "Alpha",    parent_id: "1" };
+    const b     = { id: "3", name: "Beta",     parent_id: "1" };
+    const a1    = { id: "4", name: "Alpha-1",  parent_id: "2" };
+    const a2    = { id: "5", name: "Alpha-2",  parent_id: "2" };
+    const orphan = { id: "9", name: "Orphan",  parent_id: "missing-id" };
+
+    const out = flattenOrgUnitsTree([b, a2, a, root, a1, orphan]) as Array<Record<string, unknown>>;
+
+    assert.deepEqual(
+      out.map((row) => row["name"]),
+      ["Orphan", "Root", "Alpha", "Alpha-1", "Alpha-2", "Beta"],
+    );
+    assert.deepEqual(
+      out.map((row) => row["_depth"]),
+      [0, 0, 1, 2, 2, 1],
+    );
+  });
+
+  it("orgUnits desc tags internal vs external", () => {
+    const cat = INVENTORY_CATEGORIES.find((c) => c.key === "orgUnits");
+    assert.ok(cat !== undefined);
+    assert.equal(
+      cat.columns.desc({ external_id: "ou-eng", is_internal: true }),
+      "ou-eng · internal",
+    );
+    assert.equal(
+      cat.columns.desc({ external_id: "ou-bh", is_internal: false }),
+      "ou-bh · external",
+    );
   });
 });

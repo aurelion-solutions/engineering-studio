@@ -1,8 +1,8 @@
 import * as vscode from "vscode";
 import { renderPanelHtml } from "./panelHtml";
 import type { PanelOpenArgs, PanelRow } from "./types";
-import type { ApplicationFromApi, PipelineRunStatus } from "../api/types";
-import type { EditConfig, Section } from "./types";
+import type { ApplicationFromApi, PipelineRunStatus, PipelineRunSummaryFromApi } from "../api/types";
+import type { AppBody, AppHeader, EditConfig, EntityHeader, Section } from "./types";
 import {
   fetchApplications,
   fetchMatchingConnectorInstances,
@@ -16,23 +16,22 @@ import {
   retryPipelineRun,
   updateApplication,
   fetchCustomers,
-  fetchSubjects,
-  fetchAccounts,
-  fetchResources,
-  fetchAccessFactsForState,
-  fetchIncomingDeltaItems,
-  fetchOutgoingPlanItems,
-  fetchArtifactBindings,
-  fetchInitiatives,
-  fetchOwnershipAssignments,
-  fetchAccessUsageFacts,
-  fetchThreatFacts,
+  fetchPrincipals,
+  fetchPrincipal,
+  fetchPrincipalAttributes,
+  lockPrincipal,
+  unlockPrincipal,
   fetchPersons,
   fetchPersonAttributes,
-  fetchEmployees,
-  fetchEmployeeAttributes,
-  fetchNHIs,
+  fetchEmployment,
+  fetchEmploymentsByPerson,
+  fetchWorkloads,
+  fetchWorkloadAttributes,
+  fetchOrgUnits,
   fetchEmployeeRecords,
+  fetchEmployeeRecordAttributes,
+  fetchEmployeeRecordMatch,
+  fetchEmployeeRecordMatches,
   fetchCapabilities,
   fetchCapabilityMappings,
   fetchCapabilityGrants,
@@ -46,11 +45,11 @@ import {
   fetchLlmExecutionProfiles,
   fetchPipelines,
   fetchPipelineDetail,
-  fetchAccessStateDiffCount,
-  fetchAccountsForState,
-  fetchAccountIncomingDeltaItems,
-  fetchAccountOutgoingPlanItems,
-  fetchAccountStateDiffCount,
+  fetchPipelineSource,
+  fetchCartridgeDetail,
+  fetchCartridgePipelines,
+  fetchCartridgePolicies,
+  fetchWorkers,
 } from "../api/platformClient";
 import { dispatchPipelineAction } from "./pipelineActionDispatch";
 import type { PipelineActionMsg } from "./pipelineActionDispatch";
@@ -61,8 +60,8 @@ import {
   markPanelAsPreview,
   rememberAurelionColumn,
 } from "./panelLifecycle";
-import { INVENTORY_CATEGORIES } from "../integrations/inventory/inventoryCategories";
-import type { InventoryCategoryFetcherName, AccessStateTab, AccountStateTab } from "../integrations/inventory/inventoryCategories";
+import { INVENTORY_CATEGORIES, flattenOrgUnitsTree } from "../integrations/inventory/inventoryCategories";
+import type { InventoryCategoryFetcherName } from "../integrations/inventory/inventoryCategories";
 import { ACCESS_ANALYSIS_CATEGORIES } from "../integrations/accessAnalysis/accessAnalysisCategories";
 import type { AccessAnalysisCategoryFetcherName } from "../integrations/accessAnalysis/accessAnalysisCategories";
 
@@ -70,25 +69,33 @@ type InventoryFetcher = () => Promise<unknown[]>;
 
 const INVENTORY_FETCHERS: Record<InventoryCategoryFetcherName, InventoryFetcher> = {
   fetchCustomers: () => fetchCustomers(),
-  fetchSubjects: () => fetchSubjects(),
-  fetchAccounts: () => fetchAccounts(),
-  fetchAccountsForState: () => fetchAccountsForState(),
-  fetchAccountIncomingDeltaItems: async () => { const r = await fetchAccountIncomingDeltaItems(); return r.items; },
-  fetchAccountOutgoingPlanItems: async () => { const r = await fetchAccountOutgoingPlanItems(); return r.items; },
-  fetchResources: () => fetchResources(),
-  // Access State tabs — used directly in the accessState case, not via this map
-  fetchAccessFactsForState: () => fetchAccessFactsForState(),
-  fetchIncomingDeltaItems: async () => { const r = await fetchIncomingDeltaItems(); return r.items; },
-  fetchOutgoingPlanItems: async () => { const r = await fetchOutgoingPlanItems(); return r.items; },
-  fetchArtifactBindings: () => fetchArtifactBindings(),
-  fetchInitiatives: () => fetchInitiatives(),
-  fetchOwnershipAssignments: () => fetchOwnershipAssignments(),
-  fetchAccessUsageFacts: () => fetchAccessUsageFacts(),
-  fetchThreatFacts: () => fetchThreatFacts(),
+  fetchPrincipals: () => fetchPrincipals(),
   fetchPersons: () => fetchPersons({ limit: 1000, offset: 0 }).then((r) => r.items),
-  fetchEmployees: () => fetchEmployees({ limit: 1000, offset: 0 }).then((r) => r.items),
-  fetchNHIs: () => fetchNHIs(),
-  fetchEmployeeRecords: () => fetchEmployeeRecords(),
+  fetchWorkloads: () => fetchWorkloads(),
+  fetchOrgUnits: () => fetchOrgUnits().then((items) => flattenOrgUnitsTree(items)),
+  fetchEmployeeRecords: async () => {
+    const [records, matches, personsEnvelope, apps] = await Promise.all([
+      fetchEmployeeRecords(),
+      fetchEmployeeRecordMatches().catch(() => []),
+      fetchPersons({ limit: 1000, offset: 0 }).catch(() => ({ items: [], total: 0, limit: 1000, offset: 0 })),
+      fetchApplications().catch(() => [] as ApplicationFromApi[]),
+    ]);
+    const matchByRecord = new Map(matches.map((m) => [m.employee_record_id, m]));
+    const personById    = new Map(personsEnvelope.items.map((p) => [p.id, p]));
+    const appById       = new Map(apps.map((a) => [a.id, a]));
+    return records.map((r) => {
+      const match  = matchByRecord.get(r.id);
+      const person = match != null ? personById.get(match.person_id) : undefined;
+      const app    = appById.get(r.application_id);
+      return {
+        ...r,
+        _person_full_name:  person != null ? person.full_name : "",
+        _person_id:         match != null ? match.person_id : "",
+        _employment_id:     match != null ? match.employment_id : "",
+        _application_name:  app != null ? app.name : "",
+      };
+    });
+  },
 };
 
 type AccessAnalysisFetcher = () => Promise<unknown[]>;
@@ -103,21 +110,17 @@ const ACCESS_ANALYSIS_FETCHERS: Record<AccessAnalysisCategoryFetcherName, Access
   fetchScanRuns: () => fetchScanRuns(),
   fetchFeedbacks: () => fetchFeedbacks(),
 };
-import { buildApplicationRows, applicationColumns, buildConnectorSection, buildEditConfig } from "./renderers/applicationRenderer";
-import { buildInventoryRows, inventoryColumns } from "./renderers/inventoryListRenderer";
-import { buildAccessStateRows, accessStateColumns } from "./renderers/accessStateListRenderer";
-import { buildAccountStateRows, accountStateColumns } from "./renderers/accountStateListRenderer";
-import type { AccessStateTabKey, AccountStateTabKey } from "./types";
+import { buildApplicationRows, applicationColumns, buildConnectorSection, buildEditConfig, buildApplicationHeader, buildApplicationBody } from "./renderers/applicationRenderer";
+import { buildInventoryRows, inventoryColumns, TS_FILTERED_CATEGORY_KEYS } from "./renderers/inventoryListRenderer";
 import { buildAccessAnalysisRows, accessAnalysisColumns } from "./renderers/accessAnalysisListRenderer";
 import { buildEventsRows, eventsColumns } from "./renderers/eventsListRenderer";
 import { buildLogsRows, logsColumns } from "./renderers/logsListRenderer";
 import { buildItemDetailRows, itemDetailColumns, buildSodConditionsSection } from "./renderers/itemDetailRenderer";
 import { buildLlmModelRows, llmModelColumns, buildLlmModelProfilesSection } from "./renderers/llmModelRenderer";
-import { buildPipelineRunsRows, pipelineRunsColumns } from "./renderers/pipelineRunsListRenderer";
+import { pickRunListRenderer } from "./renderers/pipelineRunsListRenderer";
 import {
-  buildPipelineRunDetailHeaderRows,
-  pipelineRunDetailHeaderColumns,
-  buildPipelineRunDetailStepsSection,
+  buildPipelineRunEntityHeader,
+  buildPipelineRunArgsSection,
   buildPipelineRunDag,
   TERMINAL_RUN_STATUSES,
 } from "./renderers/pipelineRunDetailRenderer";
@@ -130,12 +133,21 @@ import {
   buildPipelineDefinitionsRows,
 } from "./renderers/pipelineDefinitionsListRenderer";
 import {
-  pipelineDefinitionHeaderColumns,
-  buildPipelineDefinitionHeaderRows,
+  buildPipelineDefinitionEntityHeader,
   buildPipelineDefinitionTriggersSection,
+  buildPipelineDefinitionRunsSection,
   buildPipelineDefinitionDag,
 } from "./renderers/pipelineDefinitionDetailRenderer";
 import type { DagDescriptor } from "./renderers/pipelineDefinitionDetailRenderer";
+import {
+  buildCartridgeEntityHeader,
+  buildPipelinesSection,
+  buildPoliciesSection,
+} from "./renderers/cartridgeDetailRenderer";
+import {
+  buildWorkersOverviewHeader,
+  buildProcessSections,
+} from "./renderers/workersOverviewRenderer";
 import { levelsForMinimum } from "../integrations/logs/levelFilter";
 
 export type { PanelOpenArgs };
@@ -151,7 +163,33 @@ type PanelEntry = {
   timer: ReturnType<typeof setInterval> | undefined;
   insertionOrder: number;
   messageDisposable?: vscode.Disposable;
+  /**
+   * Stable hash of the last successful payload posted to the webview.
+   * Used by silent (timer-driven) refreshes to skip the message when
+   * the data hasn't changed — that's what prevents the periodic
+   * blink on auto-refreshing run / runs panels.
+   */
+  lastPayloadHash?: string;
 };
+
+/**
+ * Deterministic stringify with sorted object keys. Used as a cheap
+ * "did the payload change?" check before re-rendering an auto-
+ * refreshing panel.
+ */
+function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, val) => {
+    if (val !== null && typeof val === "object" && !Array.isArray(val)) {
+      const sorted: Record<string, unknown> = {};
+      const obj = val as Record<string, unknown>;
+      for (const k of Object.keys(obj).sort()) {
+        sorted[k] = obj[k];
+      }
+      return sorted;
+    }
+    return val;
+  });
+}
 
 const MAX_PANELS = 8;
 
@@ -163,6 +201,12 @@ export class DetailPanelController implements vscode.Disposable {
   private readonly extensionUri: vscode.Uri;
   // Maps panel key → last fetched raw items (for row-click drill-down)
   private readonly _itemCache = new Map<string, Record<string, unknown>[]>();
+  /**
+   * Pagination state, keyed by the same `${kind}:${ctxKey}` key as `panels`.
+   * Cleared with the panel.
+   */
+  private readonly _pageState = new Map<string, { runsPage: number }>();
+  private static readonly PIPELINE_RUNS_PAGE_SIZE = 20;
 
   constructor(options: DetailPanelControllerOptions) {
     this.extensionChannel = options.extensionChannel;
@@ -235,7 +279,34 @@ export class DetailPanelController implements vscode.Disposable {
 
     this.panels.set(key, entry);
 
-    entry.messageDisposable = panel.webview.onDidReceiveMessage(async (msg: { type: string; appId?: string; payload?: Record<string, unknown>; id?: string; verb?: string; runId?: string; section?: string; stepName?: string; stepId?: string | null; message?: string; tab?: string }) => {
+    entry.messageDisposable = panel.webview.onDidReceiveMessage(async (msg: { type: string; appId?: string; payload?: Record<string, unknown>; id?: string; verb?: string; runId?: string; section?: string; stepName?: string; stepId?: string | null; message?: string; tab?: string; text?: string; actionId?: string; value?: string; delta?: number }) => {
+      if (msg.type === "copy-to-clipboard" && typeof msg.text === "string") {
+        await vscode.env.clipboard.writeText(msg.text);
+        return;
+      }
+      if (msg.type === "refresh") {
+        void this._refresh(key, args);
+        return;
+      }
+      if (msg.type === "entity-action" && typeof msg.actionId === "string") {
+        const m = /^principal-lock-toggle:(.+)$/.exec(msg.actionId);
+        if (m) {
+          const principalId = m[1];
+          const shouldLock = msg.value === "true";
+          try {
+            if (shouldLock) {
+              await lockPrincipal(principalId);
+            } else {
+              await unlockPrincipal(principalId);
+            }
+            void this._refresh(key, args);
+          } catch (err) {
+            this.extensionChannel.error(`DetailPanelController: principal lock toggle failed`, String(err));
+            void entry.panel.webview.postMessage({ type: "error", message: String(err) });
+          }
+        }
+        return;
+      }
       if (msg.type === "dagWarning" && typeof msg.message === "string") {
         this.extensionChannel.warn(`[DAG] ${msg.message}`);
         return;
@@ -307,27 +378,69 @@ export class DetailPanelController implements vscode.Disposable {
           void entry.panel.webview.postMessage({ type: "error", message: String(err) });
         }
       }
-      if (msg.type === "switch-tab" && typeof msg.tab === "string" && (args.kind === "accessState" || args.kind === "accountState")) {
-        const validTabs: string[] = ["list", "incoming", "outgoing"];
-        if (!validTabs.includes(msg.tab)) { return; }
-        const currentEntry = this.panels.get(key);
-        if (!currentEntry) { return; }
-        const newArgs: PanelOpenArgs = args.kind === "accessState"
-          ? { ...args, activeTab: msg.tab as AccessStateTabKey }
-          : { ...args, activeTab: msg.tab as AccountStateTabKey };
-        this._argsCache.set(key, newArgs);
-        currentEntry.panel.title = this._titleForArgs(newArgs);
-        void this._refresh(key, newArgs);
+      if (msg.type === "stepClick"
+          && msg.section === "cartridgePipeline"
+          && typeof msg.id === "string"
+          && msg.id.length > 0
+          && args.kind === "cartridge") {
+        // Pipelines section in a Cartridge panel — open the same panel
+        // the Pipelines → Definitions list opens (full DAG, triggers,
+        // schema). row.id is already the pipeline-registry name.
+        this.openOrReveal({
+          kind: "pipelineDefinitionDetail",
+          ctxKey: `pipeline-def:${msg.id}`,
+          name: msg.id,
+        }, { drillDown: true, fromPanel: entry.panel });
         return;
       }
-      if (msg.type === "stepClick" && typeof msg.id === "string" && msg.id.length > 0 && msg.section === "steps" && args.kind === "pipelineRunDetail") {
+      if (msg.type === "stepClick"
+          && msg.section === "pipelineDefinitionRun"
+          && typeof msg.id === "string"
+          && msg.id.length > 0
+          && args.kind === "pipelineDefinitionDetail") {
+        // Runs section in the definition panel — drill into the run.
+        const runs = this._itemCache.get(key) ?? [];
+        const run = runs.find((r) => String(r["id"]) === msg.id);
+        if (!run) { return; }
         this.openOrReveal({
-          kind: "pipelineStepDetail",
-          ctxKey: `step:${args.runId}:${msg.id}`,
-          runId: args.runId,
-          stepName: msg.id,
-          pipelineName: args.pipelineName,
+          kind: "pipelineRunDetail",
+          ctxKey: `run:${msg.id}`,
+          runId: msg.id,
+          pipelineName: String(run["pipeline_name"] ?? args.name),
+          status: run["status"] as PipelineRunStatus | undefined,
         }, { drillDown: true, fromPanel: entry.panel });
+        return;
+      }
+      if (msg.type === "itemClick"
+          && typeof msg.id === "string"
+          && msg.id.length > 0
+          && args.kind === "workers") {
+        // Slot row in a process accordion — drill into the run that
+        // slot currently holds. Cache stores the WorkerSummary list
+        // keyed by worker_id (row id).
+        const slots = this._itemCache.get(key) ?? [];
+        const slot = slots.find((s) => String(s["worker_id"]) === msg.id);
+        const runId = slot?.["current_run_id"];
+        const pipelineName = slot?.["current_pipeline_name"];
+        if (typeof runId !== "string" || runId.length === 0) { return; }
+        this.openOrReveal({
+          kind: "pipelineRunDetail",
+          ctxKey: `run:${runId}`,
+          runId,
+          pipelineName: typeof pipelineName === "string" ? pipelineName : runId.slice(0, 8),
+          status: "running" as PipelineRunStatus,
+        }, { drillDown: true, fromPanel: entry.panel });
+        return;
+      }
+      if (msg.type === "pageChange"
+          && msg.section === "pipelineDefinitionRun"
+          && args.kind === "pipelineDefinitionDetail"
+          && (msg.delta === 1 || msg.delta === -1)) {
+        const cur = this._pageState.get(key)?.runsPage ?? 0;
+        const next = Math.max(0, cur + msg.delta);
+        if (next === cur) { return; }
+        this._pageState.set(key, { runsPage: next });
+        void this._refresh(key, args);
         return;
       }
       if (msg.type === "itemClick" && msg.id) {
@@ -377,15 +490,17 @@ export class DetailPanelController implements vscode.Disposable {
       this._cleanup(key);
     });
 
-    // Start auto-refresh if needed
+    // Start auto-refresh if needed. Timer ticks are silent — they
+    // only post an update message when the payload changed, so the
+    // panel never blinks on an unchanged refresh.
     const refreshSecs = this._refreshSecsForArgs(args);
     if (refreshSecs !== null) {
       entry.timer = setInterval(() => {
-        void this._refresh(key, args);
+        void this._refresh(key, args, { silent: true });
       }, refreshSecs * 1000);
     }
 
-    // Initial load
+    // Initial load — loud so the user sees the "Loading…" state.
     void this._refresh(key, args);
   }
 
@@ -419,7 +534,7 @@ export class DetailPanelController implements vscode.Disposable {
       const refreshSecs = this._refreshSecsForArgs(args);
       if (refreshSecs !== null) {
         entry.timer = setInterval(() => {
-          void this._refresh(key, args);
+          void this._refresh(key, args, { silent: true });
         }, refreshSecs * 1000);
       }
     }
@@ -450,8 +565,6 @@ export class DetailPanelController implements vscode.Disposable {
     switch (args.kind) {
       case "application": return `Application: ${args.appName}`;
       case "inventory": return args.label;
-      case "accessState": return `Access State · ${args.activeTab}`;
-      case "accountState": return `Accounts · ${args.activeTab}`;
       case "events": return `Events · ${args.domain}`;
       case "logs": return `Logs · ${args.minLevel}+`;
       case "accessAnalysis": return args.label;
@@ -463,6 +576,8 @@ export class DetailPanelController implements vscode.Disposable {
       case "pipelineStepDetail": return `Step · ${args.pipelineName} · ${args.stepName}`;
       case "pipelineDefinitions": return "Pipeline definitions";
       case "pipelineDefinitionDetail": return `Pipeline · ${args.name}`;
+      case "cartridge": return `Cartridge · ${args.label}`;
+      case "workers": return "Workers";
     }
   }
 
@@ -483,6 +598,11 @@ export class DetailPanelController implements vscode.Disposable {
     }
     if (args.kind === "pipelineDefinitions" || args.kind === "pipelineDefinitionDetail") {
       return null;
+    }
+    if (args.kind === "workers") {
+      // Workers overview is live — auto-refresh on the same cadence
+      // the user picked for runs panels.
+      return this.refreshSecondsProvider();
     }
     return null;
   }
@@ -513,6 +633,8 @@ export class DetailPanelController implements vscode.Disposable {
       }
       this.panels.delete(oldestKey);
       this._argsCache.delete(oldestKey);
+      this._itemCache.delete(oldestKey);
+      this._pageState.delete(oldestKey);
     }
   }
 
@@ -524,6 +646,8 @@ export class DetailPanelController implements vscode.Disposable {
     entry?.messageDisposable?.dispose();
     this.panels.delete(key);
     this._argsCache.delete(key);
+    this._itemCache.delete(key);
+    this._pageState.delete(key);
   }
 
   private _nonce(): string {
@@ -535,7 +659,11 @@ export class DetailPanelController implements vscode.Disposable {
     return result;
   }
 
-  private async _refresh(key: string, args: PanelOpenArgs): Promise<void> {
+  private async _refresh(
+    key: string,
+    args: PanelOpenArgs,
+    opts: { silent?: boolean } = {},
+  ): Promise<void> {
     const entry = this.panels.get(key);
     if (!entry) {
       return;
@@ -544,27 +672,57 @@ export class DetailPanelController implements vscode.Disposable {
     // Cache args for future refresh calls
     this._argsCache.set(key, args);
 
-    void entry.panel.webview.postMessage({ type: "loading" });
+    const silent = opts.silent === true;
+
+    // Loud refreshes (initial load + manual user-triggered) put the
+    // panel into a visible loading state. Silent refreshes (timer-
+    // driven polling) must NOT touch the visible state — otherwise
+    // the table flashes empty every poll interval.
+    if (!silent) {
+      void entry.panel.webview.postMessage({ type: "loading" });
+    }
 
     try {
-      const { rows, columns, filters, filterByTs, extraSections, editConfig, dag, dagIsRunDag, accessStateTabs, accessStateActiveTab, accessStateCounts } = await this._fetchAndBuild(args);
-      if (accessStateTabs !== undefined && accessStateActiveTab !== undefined) {
-        void entry.panel.webview.postMessage({
-          type: "set-tabs",
-          tabs: accessStateTabs,
-          activeTab: accessStateActiveTab,
-          counts: accessStateCounts,
-        });
-      } else if (args.kind !== "accessState" && args.kind !== "accountState") {
+      const { rows, columns, filters, filterByTs, extraSections, editConfig, dag, dagIsRunDag, appHeader, appBody, entityHeader, sourceCode, sourceLanguage } = await this._fetchAndBuild(args);
+      const showRefresh = args.kind === "inventory";
+      const payload = {
+        type: "update" as const,
+        columns,
+        rows,
+        filters,
+        filterByTs,
+        extraSections,
+        editConfig,
+        dag,
+        dagIsRunDag,
+        appHeader,
+        appBody,
+        entityHeader,
+        sourceCode,
+        sourceLanguage,
+        showRefresh,
+      };
+
+      // Skip the postMessage entirely when the silent payload matches
+      // the last one we sent — that's the no-blink path.
+      const hash = stableStringify(payload);
+      if (silent && entry.lastPayloadHash === hash) {
+        return;
+      }
+      entry.lastPayloadHash = hash;
+
+      if (!silent) {
         void entry.panel.webview.postMessage({ type: "clear-tabs" });
       }
-      void entry.panel.webview.postMessage({ type: "update", columns, rows, filters, filterByTs, extraSections, editConfig, dag, dagIsRunDag });
+      void entry.panel.webview.postMessage(payload);
     } catch (err) {
       this.extensionChannel.error(`DetailPanelController: fetch error for ${key}`, String(err));
-      void entry.panel.webview.postMessage({
-        type: "error",
-        message: String(err),
-      });
+      if (!silent) {
+        void entry.panel.webview.postMessage({
+          type: "error",
+          message: String(err),
+        });
+      }
     }
   }
 
@@ -578,7 +736,7 @@ export class DetailPanelController implements vscode.Disposable {
 
   private async _fetchAndBuild(
     args: PanelOpenArgs,
-  ): Promise<{ rows: PanelRow[]; columns: string[]; filters?: Array<{ label: string; columnIndex: number }>; filterByTs?: boolean; extraSections?: Section[]; editConfig?: EditConfig; dag?: DagDescriptor; dagIsRunDag?: boolean; accessStateTabs?: AccessStateTab[]; accessStateActiveTab?: AccessStateTabKey | AccountStateTabKey; accessStateCounts?: { incoming: number; outgoing: number } }> {
+  ): Promise<{ rows: PanelRow[]; columns: string[]; filters?: Array<{ label: string; columnIndex: number; kind?: "text" | "toggleNonEmpty" }>; filterByTs?: boolean; extraSections?: Section[]; editConfig?: EditConfig; dag?: DagDescriptor; dagIsRunDag?: boolean; appHeader?: AppHeader; appBody?: AppBody; entityHeader?: EntityHeader; sourceCode?: string; sourceLanguage?: string }> {
     switch (args.kind) {
       case "application": {
         const [apps, connectors] = await Promise.all([
@@ -596,6 +754,8 @@ export class DetailPanelController implements vscode.Disposable {
           columns: applicationColumns(),
           extraSections: [buildConnectorSection(connectors)],
           editConfig: buildEditConfig(typedApp),
+          appHeader: buildApplicationHeader(typedApp),
+          appBody: buildApplicationBody(typedApp),
         };
       }
 
@@ -622,100 +782,32 @@ export class DetailPanelController implements vscode.Disposable {
 
         this._itemCache.set(panelKey, items as Record<string, unknown>[]);
         const cols = inventoryColumns(args.categoryKey);
-        const nameFilters: Array<{ label: string; columnIndex: number }> =
-          args.categoryKey === "persons"
-            ? [{ label: "Full Name", columnIndex: cols.indexOf("Full Name") }]
-            : args.categoryKey === "employees"
-            ? [{ label: "Person", columnIndex: cols.indexOf("Person") }]
-            : [];
+        const nameFilters: Array<{ label: string; columnIndex: number; kind?: "text" | "toggleNonEmpty" }> = (() => {
+          switch (args.categoryKey) {
+            case "persons":
+              return [{ label: "Full Name", columnIndex: cols.indexOf("Full Name") }];
+            case "employees":
+              return [{ label: "Person", columnIndex: cols.indexOf("Person") }];
+            case "orgUnits":
+            case "customers":
+            case "principals":
+            case "workloads":
+              return [{ label: "Name", columnIndex: cols.indexOf("Name") }];
+            case "employeeRecords":
+              return [
+                { label: "Person",            columnIndex: cols.indexOf("Person") },
+                { label: "Application",       columnIndex: cols.indexOf("Application") },
+                { label: "Has person mapped", columnIndex: cols.indexOf("Person"), kind: "toggleNonEmpty" },
+              ];
+            default:
+              return [];
+          }
+        })();
         return {
           rows: buildInventoryRows(args.categoryKey, items),
           columns: cols,
           filters: nameFilters.length > 0 ? nameFilters : undefined,
-        };
-      }
-
-      case "accessState": {
-        const tab = args.activeTab as AccessStateTabKey;
-
-        const dataFetch = (async (): Promise<unknown[]> => {
-          switch (tab) {
-            case "list":
-              return fetchAccessFactsForState({ limit: 50 });
-            case "incoming": {
-              const result = await fetchIncomingDeltaItems({ status: "pending", limit: 50 });
-              return result.items;
-            }
-            case "outgoing": {
-              const result = await fetchOutgoingPlanItems({
-                execution_status: "proposed,executing",
-                plan_status: "active",
-                limit: 50,
-              });
-              return result.items;
-            }
-          }
-        })();
-
-        const countsFetch = fetchAccessStateDiffCount().catch(() => ({
-          incoming: 0,
-          outgoing: 0,
-          total: 0,
-        }));
-
-        const [items, counts] = await Promise.all([dataFetch, countsFetch]);
-
-        const accessStateCatDef = INVENTORY_CATEGORIES.find((c) => c.key === "accessState");
-        const tabs: AccessStateTab[] = accessStateCatDef?.tabs ?? [];
-
-        return {
-          rows: buildAccessStateRows(tab, items),
-          columns: accessStateColumns(tab),
-          accessStateTabs: tabs,
-          accessStateActiveTab: tab,
-          accessStateCounts: { incoming: counts.incoming, outgoing: counts.outgoing },
-        };
-      }
-
-      case "accountState": {
-        const tab = args.activeTab as AccountStateTabKey;
-
-        const dataFetch = (async (): Promise<unknown[]> => {
-          switch (tab) {
-            case "list":
-              return fetchAccountsForState({ limit: 50 });
-            case "incoming": {
-              const result = await fetchAccountIncomingDeltaItems({ status: "pending", limit: 50 });
-              return result.items;
-            }
-            case "outgoing": {
-              const result = await fetchAccountOutgoingPlanItems({
-                execution_status: "proposed,executing",
-                plan_status: "active",
-                limit: 50,
-              });
-              return result.items;
-            }
-          }
-        })();
-
-        const countsFetch = fetchAccountStateDiffCount().catch(() => ({
-          incoming: 0,
-          outgoing: 0,
-          total: 0,
-        }));
-
-        const [items, counts] = await Promise.all([dataFetch, countsFetch]);
-
-        const accountStateCatDef = INVENTORY_CATEGORIES.find((c) => c.key === "accountState");
-        const tabs: AccountStateTab[] = accountStateCatDef?.tabs ?? [];
-
-        return {
-          rows: buildAccountStateRows(tab, items),
-          columns: accountStateColumns(tab),
-          accessStateTabs: tabs as unknown as AccessStateTab[],
-          accessStateActiveTab: tab,
-          accessStateCounts: { incoming: counts.incoming, outgoing: counts.outgoing },
+          filterByTs: TS_FILTERED_CATEGORY_KEYS.has(args.categoryKey),
         };
       }
 
@@ -752,44 +844,29 @@ export class DetailPanelController implements vscode.Disposable {
         }
 
         if (args.categoryKey === "persons" && typeof args.item["id"] === "string") {
-          const attrs = await fetchPersonAttributes(args.item["id"]).catch(() => []);
-          extraSections.push({
-            title: "Attributes",
-            columns: ["Key", "Value"],
-            rows: attrs.length > 0
-              ? attrs.map((a) => ({
-                  id: a.id,
-                  cells: [
-                    { kind: "kv" as const, value: a.key },
-                    { kind: "text" as const, value: a.value },
-                  ],
-                }))
-              : [{ id: "no-attrs", cells: [{ kind: "text" as const, value: "No attributes" }, { kind: "text" as const, value: "" }] }],
-          });
-        }
+          const personId = args.item["id"];
+          const personExternalId = (args.item["external_id"] as string | undefined) ?? "";
+          const personFullName = (args.item["full_name"] as string | undefined) ?? personExternalId;
 
-        if (args.categoryKey === "employees" && typeof args.item["id"] === "string") {
-          const personId = args.item["person_id"] as string | undefined;
-          const [attrs, personsEnvelope] = await Promise.all([
-            fetchEmployeeAttributes(args.item["id"]).catch(() => []),
-            personId
-              ? fetchPersons({ limit: 1000, offset: 0 }).catch(() => ({ items: [] as import("../api/types").PersonFromApi[], total: 0, limit: 1000, offset: 0 }))
-              : Promise.resolve({ items: [] as import("../api/types").PersonFromApi[], total: 0, limit: 1000, offset: 0 }),
+          const [attrs, employments, orgUnits] = await Promise.all([
+            fetchPersonAttributes(personId).catch(() => []),
+            fetchEmploymentsByPerson(personId).catch(() => []),
+            fetchOrgUnits().catch(() => []),
           ]);
-          const person = personId ? personsEnvelope.items.find((p) => p.id === personId) : undefined;
 
-          if (person) {
-            extraSections.push({
-              title: "Person",
-              columns: ["Field", "Value"],
-              rows: [
-                { id: "p-id",  cells: [{ kind: "kv" as const, value: "id" },           { kind: "text" as const, value: person.id }] },
-                { id: "p-ext", cells: [{ kind: "kv" as const, value: "external_id" },   { kind: "text" as const, value: person.external_id }] },
-                { id: "p-nm",  cells: [{ kind: "kv" as const, value: "full_name" },     { kind: "text" as const, value: person.full_name }] },
-              ],
-            });
+          const orgUnitNameById = new Map<string, string>();
+          for (const ou of orgUnits) {
+            orgUnitNameById.set(ou.id, ou.name);
           }
 
+          const entityHeader: EntityHeader = {
+            title: personFullName,
+            fields: [
+              { label: "Local ID",    value: personId },
+              { label: "External ID", value: personExternalId },
+            ],
+          };
+
           extraSections.push({
             title: "Attributes",
             columns: ["Key", "Value"],
@@ -803,6 +880,352 @@ export class DetailPanelController implements vscode.Disposable {
                 }))
               : [{ id: "no-attrs", cells: [{ kind: "text" as const, value: "No attributes" }, { kind: "text" as const, value: "" }] }],
           });
+
+          extraSections.push({
+            title: "Employments",
+            columns: ["Code", "Start", "End", "Org Unit", "Description"],
+            rows: employments.length > 0
+              ? employments.map((e) => ({
+                  id: e.id,
+                  meta: e.end_date != null ? { tone: "closed" } : undefined,
+                  cells: [
+                    { kind: "badge" as const, value: e.code },
+                    { kind: "text" as const,  value: (e.start_date ?? "").slice(0, 10) },
+                    { kind: "text" as const,  value: e.end_date != null ? e.end_date.slice(0, 10) : "—" },
+                    { kind: "text" as const,  value: e.org_unit_id != null ? (orgUnitNameById.get(e.org_unit_id) ?? e.org_unit_id) : "—" },
+                    { kind: "text" as const,  value: e.description ?? "" },
+                  ],
+                }))
+              : [{ id: "no-employments", cells: [
+                  { kind: "text" as const, value: "No employments" },
+                  { kind: "text" as const, value: "" },
+                  { kind: "text" as const, value: "" },
+                  { kind: "text" as const, value: "" },
+                  { kind: "text" as const, value: "" },
+                ] }],
+          });
+
+          return {
+            rows: [],
+            columns: [],
+            extraSections,
+            entityHeader,
+          };
+        }
+
+        if (args.categoryKey === "principals" && typeof args.item["id"] === "string") {
+          const principalId = args.item["id"];
+          // Read the principal fresh on every render so lock/unlock
+          // toggles see the actual current state, not the cached row
+          // captured when the user clicked into the list.
+          const fresh = await fetchPrincipal(principalId).catch(() => null);
+          const externalId  = (fresh?.external_id ?? args.item["external_id"]) as string ?? "";
+          const kind        = (fresh?.kind        ?? args.item["kind"])        as string ?? "";
+          const status      = (fresh?.status      ?? args.item["status"])      as string ?? "";
+          const isLocked    = fresh != null ? fresh.is_locked === true : args.item["is_locked"] === true;
+          const empId       = (fresh?.principal_employment_id ?? (args.item["principal_employment_id"] as string | null | undefined)) ?? null;
+          const wlId        = (fresh?.principal_workload_id   ?? (args.item["principal_workload_id"]   as string | null | undefined)) ?? null;
+          const custId      = (fresh?.principal_customer_id   ?? (args.item["principal_customer_id"]   as string | null | undefined)) ?? null;
+
+          const [attrs, persEnv, workloads, customers] = await Promise.all([
+            fetchPrincipalAttributes(principalId).catch(() => []),
+            empId  != null ? fetchPersons({ limit: 1000, offset: 0 }).catch(() => ({ items: [], total: 0, limit: 1000, offset: 0 })) : Promise.resolve({ items: [], total: 0, limit: 1000, offset: 0 }),
+            wlId   != null ? fetchWorkloads().catch(() => []) : Promise.resolve([] as import("../api/types").WorkloadFromApi[]),
+            custId != null ? fetchCustomers().catch(() => []) : Promise.resolve([] as import("../api/types").CustomerFromApi[]),
+          ]);
+
+          // Employment kind: resolve via the employment → person link.
+          const employment = empId != null
+            ? await fetchEmployment(empId).catch(() => null)
+            : null;
+          const person = employment != null
+            ? persEnv.items.find((p) => p.id === employment.person_id) ?? null
+            : null;
+          const workload = wlId  != null ? workloads.find((w) => w.id === wlId)   ?? null : null;
+          const customer = custId != null ? customers.find((c) => c.id === custId) ?? null : null;
+
+          const bodyLabel = kind === "employment" ? "Employment"
+                          : kind === "workload"   ? "Workload"
+                          : kind === "customer"   ? "Customer"
+                          : "Body";
+          let bodyValue = "—";
+          let bodySubline: string | null = null;
+          if (kind === "employment" && employment != null) {
+            const who = person != null ? person.full_name : employment.person_id.slice(0, 8) + "…";
+            bodyValue   = `${who} · ${employment.code}`;
+            bodySubline = empId;
+          } else if (kind === "workload" && workload != null) {
+            bodyValue   = workload.name || workload.external_id;
+            bodySubline = wlId;
+          } else if (kind === "customer" && customer != null) {
+            bodyValue   = customer.external_id;
+            bodySubline = custId;
+          }
+
+          const fields: EntityHeader["fields"] = [
+            { label: "Local ID",    value: principalId },
+            { label: "External ID", value: externalId },
+            { label: "Kind",        value: kind || "—", display: "badge", tone: kind || undefined },
+            { label: "Status",      value: status || "—" },
+            {
+              label:    "",
+              value:    isLocked ? "true" : "false",
+              display:  "toggle",
+              actionId: `principal-lock-toggle:${principalId}`,
+              onLabel:  "Locked",
+              offLabel: "Unlocked",
+              onTone:   "danger",
+              offTone:  "muted",
+            },
+          ];
+          fields.push({
+            label:   bodyLabel,
+            value:   bodyValue,
+            subline: bodySubline != null ? { value: bodySubline } : undefined,
+          });
+
+          const entityHeader: EntityHeader = {
+            title: externalId || "Principal",
+            fields,
+          };
+
+          extraSections.push({
+            title: "Attributes",
+            columns: ["Key", "Value"],
+            rows: attrs.length > 0
+              ? attrs.map((a) => ({
+                  id: a.id,
+                  cells: [
+                    { kind: "kv" as const,   value: a.key },
+                    { kind: "text" as const, value: a.value },
+                  ],
+                }))
+              : [{ id: "no-attrs", cells: [{ kind: "text" as const, value: "No attributes" }, { kind: "text" as const, value: "" }] }],
+          });
+
+          return {
+            rows: [],
+            columns: [],
+            extraSections,
+            entityHeader,
+          };
+        }
+
+        if (args.categoryKey === "employeeRecords" && typeof args.item["id"] === "string") {
+          const recordId    = args.item["id"];
+          const externalId  = (args.item["external_id"]  as string | undefined) ?? "";
+          const description = (args.item["description"]  as string | undefined) ?? "";
+          const applicationId = (args.item["application_id"] as string | undefined) ?? "";
+
+          const [attrs, match, apps] = await Promise.all([
+            fetchEmployeeRecordAttributes(recordId).catch(() => []),
+            fetchEmployeeRecordMatch(recordId).catch(() => null),
+            fetchApplications().catch(() => [] as ApplicationFromApi[]),
+          ]);
+
+          const application = apps.find((a) => a.id === applicationId) ?? null;
+
+          const matchedPerson = match != null
+            ? await fetchPersons({ limit: 1000, offset: 0 })
+                .then((r) => r.items.find((p) => p.id === match.person_id) ?? null)
+                .catch(() => null)
+            : null;
+
+          const fields: EntityHeader["fields"] = [
+            { label: "Local ID",    value: recordId },
+            { label: "External ID", value: externalId },
+            {
+              label:   "Application",
+              value:   application != null ? application.name : "—",
+              subline: applicationId ? { value: applicationId } : undefined,
+            },
+          ];
+          if (match != null) {
+            fields.push({
+              label:   "Person",
+              value:   matchedPerson != null ? matchedPerson.full_name : "—",
+              subline: { value: match.person_id },
+            });
+            fields.push({
+              label:   "Employment",
+              value:   match.matched_via_determinator ? "auto-matched" : "manual",
+              subline: { value: match.employment_id },
+            });
+          } else {
+            fields.push({ label: "Person", value: "— (unmatched)" });
+          }
+          if (description) {
+            fields.push({ label: "Description", value: description });
+          }
+
+          const entityHeader: EntityHeader = {
+            title: externalId || "Employee Record",
+            fields,
+          };
+
+          extraSections.push({
+            title: "Attributes",
+            columns: ["Key", "Value"],
+            rows: attrs.length > 0
+              ? attrs.map((a) => ({
+                  id: a.id,
+                  cells: [
+                    { kind: "kv" as const,   value: a.key },
+                    { kind: "text" as const, value: a.value },
+                  ],
+                }))
+              : [{ id: "no-attrs", cells: [{ kind: "text" as const, value: "No attributes" }, { kind: "text" as const, value: "" }] }],
+          });
+
+          return {
+            rows: [],
+            columns: [],
+            extraSections,
+            entityHeader,
+          };
+        }
+
+        if (args.categoryKey === "orgUnits" && typeof args.item["id"] === "string") {
+          const ouId         = args.item["id"];
+          const name         = (args.item["name"]         as string | undefined) ?? "";
+          const externalId   = (args.item["external_id"]  as string | undefined) ?? "";
+          const description  = (args.item["description"]  as string | undefined) ?? "";
+          const parentId     = (args.item["parent_id"]    as string | null | undefined) ?? null;
+          const isInternal   = args.item["is_internal"] === true;
+
+          const allOrgUnits = await fetchOrgUnits().catch(() => [] as import("../api/types").OrgUnitFromApi[]);
+          const byId = new Map(allOrgUnits.map((ou) => [ou.id, ou]));
+          const parent   = parentId != null ? (byId.get(parentId) ?? null) : null;
+          const children = allOrgUnits
+            .filter((ou) => ou.parent_id === ouId)
+            .sort((a, b) => a.name.localeCompare(b.name));
+
+          const fields: EntityHeader["fields"] = [
+            { label: "Local ID",    value: ouId },
+            { label: "External ID", value: externalId },
+          ];
+          if (parentId != null) {
+            fields.push({
+              label:   "Parent",
+              value:   parent != null ? parent.name : "—",
+              subline: { value: parentId },
+            });
+          } else {
+            fields.push({ label: "Parent", value: "— (root)" });
+          }
+          fields.push({ label: "Scope", value: isInternal ? "internal" : "external" });
+          if (description) {
+            fields.push({ label: "Description", value: description });
+          }
+
+          const entityHeader: EntityHeader = {
+            title: name || externalId || "Org Unit",
+            fields,
+          };
+
+          extraSections.push({
+            title: "Child Org Units",
+            columns: ["External ID", "Name", "Scope"],
+            rows: children.length > 0
+              ? children.map((ou) => ({
+                  id: ou.id,
+                  cells: [
+                    { kind: "text" as const,  value: ou.external_id },
+                    { kind: "text" as const,  value: ou.name },
+                    { kind: "badge" as const, value: ou.is_internal ? "internal" : "external" },
+                  ],
+                }))
+              : [{ id: "no-children", cells: [
+                  { kind: "text" as const, value: "No child org units" },
+                  { kind: "text" as const, value: "" },
+                  { kind: "text" as const, value: "" },
+                ] }],
+          });
+
+          return {
+            rows: [],
+            columns: [],
+            extraSections,
+            entityHeader,
+          };
+        }
+
+        if (args.categoryKey === "workloads" && typeof args.item["id"] === "string") {
+          const workloadId = args.item["id"];
+          const name = (args.item["name"] as string | undefined) ?? "";
+          const externalId = (args.item["external_id"] as string | undefined) ?? "";
+          const description = (args.item["description"] as string | undefined) ?? "";
+          const ownerEmpId = (args.item["owner_employment_id"] as string | null | undefined) ?? null;
+          const applicationId = (args.item["application_id"] as string | null | undefined) ?? null;
+
+          const [attrs, ownerEmp, apps] = await Promise.all([
+            fetchWorkloadAttributes(workloadId).catch(() => []),
+            ownerEmpId
+              ? fetchEmployment(ownerEmpId).catch(() => null)
+              : Promise.resolve(null),
+            applicationId
+              ? fetchApplications().catch(() => [] as ApplicationFromApi[])
+              : Promise.resolve([] as ApplicationFromApi[]),
+          ]);
+
+          const ownerPerson = ownerEmp != null
+            ? await fetchPersons({ limit: 1000, offset: 0 })
+                .then((r) => r.items.find((p) => p.id === ownerEmp.person_id) ?? null)
+                .catch(() => null)
+            : null;
+
+          const ownerName = ownerEmp != null
+            ? `${ownerPerson != null ? ownerPerson.full_name : ownerEmp.person_id.slice(0, 8) + "…"} · ${ownerEmp.code}`
+            : "—";
+
+          const application = applicationId != null
+            ? apps.find((a) => a.id === applicationId) ?? null
+            : null;
+          const applicationName = application != null ? application.name : "—";
+
+          const fields: EntityHeader["fields"] = [
+            { label: "Local ID",    value: workloadId },
+            { label: "External ID", value: externalId },
+            {
+              label:   "Owner",
+              value:   ownerName,
+              subline: ownerEmpId != null ? { value: ownerEmpId } : undefined,
+            },
+            {
+              label:   "Application",
+              value:   applicationName,
+              subline: applicationId != null ? { value: applicationId } : undefined,
+            },
+          ];
+          if (description) {
+            fields.push({ label: "Description", value: description });
+          }
+
+          const entityHeader: EntityHeader = {
+            title: name || externalId || "Workload",
+            fields,
+          };
+
+          extraSections.push({
+            title: "Attributes",
+            columns: ["Key", "Value"],
+            rows: attrs.length > 0
+              ? attrs.map((a) => ({
+                  id: a.id,
+                  cells: [
+                    { kind: "kv" as const, value: a.key },
+                    { kind: "text" as const, value: a.value },
+                  ],
+                }))
+              : [{ id: "no-attrs", cells: [{ kind: "text" as const, value: "No attributes" }, { kind: "text" as const, value: "" }] }],
+          });
+
+          return {
+            rows: [],
+            columns: [],
+            extraSections,
+            entityHeader,
+          };
         }
 
         return {
@@ -882,15 +1305,19 @@ export class DetailPanelController implements vscode.Disposable {
       }
 
       case "pipelineRuns": {
+        const status = args.statusKey as PipelineRunStatus;
         const runs = await fetchPipelineRuns({
-          status: [args.statusKey as PipelineRunStatus],
+          status: [status],
           limit: 100,
         });
         const panelKey = `${args.kind}:${args.ctxKey}`;
         this._itemCache.set(panelKey, runs as unknown as Record<string, unknown>[]);
+        // Each status (running / pending / awaiting_event / ...) has its
+        // own renderer, so columns and cells are customisable per panel.
+        const renderer = pickRunListRenderer(status);
         return {
-          rows: buildPipelineRunsRows(runs),
-          columns: pipelineRunsColumns(),
+          rows: renderer.rows(runs),
+          columns: renderer.columns(),
         };
       }
 
@@ -915,10 +1342,16 @@ export class DetailPanelController implements vscode.Disposable {
           }
         }
         const dag = definition !== null ? buildPipelineRunDag(detail, definition) : undefined;
+        const argsSection = buildPipelineRunArgsSection(detail);
+        const extraSections: Section[] = [];
+        if (argsSection !== undefined) {
+          extraSections.push(argsSection);
+        }
         return {
-          rows: buildPipelineRunDetailHeaderRows(detail),
-          columns: pipelineRunDetailHeaderColumns(),
-          extraSections: [buildPipelineRunDetailStepsSection(detail)],
+          rows: [],
+          columns: [],
+          entityHeader: buildPipelineRunEntityHeader(detail),
+          extraSections,
           dag,
           dagIsRunDag: dag !== undefined,
         };
@@ -944,15 +1377,100 @@ export class DetailPanelController implements vscode.Disposable {
       }
 
       case "pipelineDefinitionDetail": {
-        const detail = await fetchPipelineDetail(args.name);
+        const panelKey = `${args.kind}:${args.ctxKey}`;
+        const pageSize = DetailPanelController.PIPELINE_RUNS_PAGE_SIZE;
+        const page = this._pageState.get(panelKey)?.runsPage ?? 0;
+        // Fetch one extra row beyond the page so we can tell if there is
+        // a next page without a separate count query.
+        const [detail, runs, source] = await Promise.all([
+          fetchPipelineDetail(args.name),
+          fetchPipelineRuns({
+            pipeline: args.name,
+            limit: pageSize + 1,
+            offset: page * pageSize,
+          }).catch((err: unknown) => {
+            this.extensionChannel.error(
+              `DetailPanelController: fetchPipelineRuns failed for ${args.name}`,
+              String(err),
+            );
+            return [] as PipelineRunSummaryFromApi[];
+          }),
+          fetchPipelineSource(args.name).catch((err: unknown) => {
+            this.extensionChannel.error(
+              `DetailPanelController: fetchPipelineSource failed for ${args.name}`,
+              String(err),
+            );
+            return "";
+          }),
+        ]);
+        const hasMore = runs.length > pageSize;
+        const pageRuns = hasMore ? runs.slice(0, pageSize) : runs;
         const dag = buildPipelineDefinitionDag(detail);
+        // Cache run rows so the page-row click handler can map id → run.
+        this._itemCache.set(panelKey, pageRuns as unknown as Record<string, unknown>[]);
         return {
-          rows: buildPipelineDefinitionHeaderRows(detail),
-          columns: pipelineDefinitionHeaderColumns(),
+          rows: [],
+          columns: [],
+          entityHeader: buildPipelineDefinitionEntityHeader(detail),
           extraSections: [
             buildPipelineDefinitionTriggersSection(detail),
+            buildPipelineDefinitionRunsSection(pageRuns, page, pageSize, hasMore),
           ],
           dag,
+          sourceCode: source,
+          sourceLanguage: "yaml",
+        };
+      }
+
+      case "cartridge": {
+        // Four reads in parallel — detail + the two file lists + the
+        // pipeline registry. Cartridge pipeline files map to registry
+        // names through their on-disk path (loader stamps `source_path`
+        // on every PipelineSummary); the file basename alone is not
+        // enough — e.g. `journey/joiner.yaml` is `journey.joiner`,
+        // not `joiner`.
+        const [detail, pipelines, policies, allPipelines] = await Promise.all([
+          fetchCartridgeDetail(args.cartridgeId),
+          fetchCartridgePipelines(args.cartridgeId),
+          fetchCartridgePolicies(args.cartridgeId),
+          fetchPipelines().catch((err: unknown) => {
+            // The cartridge view should still render even if the
+            // pipeline registry is unreachable; clicks will just
+            // fall back to filename-derived names.
+            this.extensionChannel.error(
+              `DetailPanelController: fetchPipelines failed while building cartridge ${args.cartridgeId}`,
+              String(err),
+            );
+            return [];
+          }),
+        ]);
+        const nameByPath = new Map<string, string>(
+          allPipelines
+            .filter((p) => typeof p.source_path === "string" && p.source_path.length > 0)
+            .map((p) => [p.source_path as string, p.name]),
+        );
+        return {
+          rows: [],
+          columns: [],
+          entityHeader: buildCartridgeEntityHeader(detail),
+          extraSections: [
+            buildPipelinesSection(pipelines, nameByPath),
+            buildPoliciesSection(policies),
+          ],
+        };
+      }
+
+      case "workers": {
+        const panelKey = `${args.kind}:${args.ctxKey}`;
+        const workers = await fetchWorkers();
+        // Cache the flat slot list so the row click handler can find
+        // the slot by worker_id and drill into its current run.
+        this._itemCache.set(panelKey, workers as unknown as Record<string, unknown>[]);
+        return {
+          rows: [],
+          columns: [],
+          entityHeader: buildWorkersOverviewHeader(workers),
+          extraSections: buildProcessSections(workers),
         };
       }
     }

@@ -27,39 +27,43 @@ export class PipelineStatusNode extends vscode.TreeItem {
   }
 }
 
-export class PipelineDefinitionsNode extends vscode.TreeItem {
-  readonly kind = "pipelineDefinitions" as const;
-
-  constructor(def: PipelineStatusDef) {
-    super(def.label, vscode.TreeItemCollapsibleState.None);
-    this.id = `aurelion.pipelines.definitions`;
-    this.contextValue = "aurelion.pipelineDefinitions";
-    this.iconPath = new vscode.ThemeIcon(def.iconId);
-    this.command = {
-      command: "aurelion.openDetailPanel",
-      title: "Open pipeline definitions",
-      arguments: [{ kind: "pipelineDefinitions", ctxKey: "pipeline-definitions" }],
-    };
-  }
-}
-
-/**
- * Visual divider between the leading Definitions entry and the status buckets.
- * VS Code TreeView has no native separator API, so this is a non-interactive
- * TreeItem with a horizontal-rule label, no icon, and no command.
- */
+/** Non-clickable divider between the run-status buckets and the
+ *  Workers entry. Render-only — no command. */
 export class PipelineSeparatorNode extends vscode.TreeItem {
   readonly kind = "pipelineSeparator" as const;
 
   constructor() {
-    super("┈┈┈┈┈", vscode.TreeItemCollapsibleState.None);
-    this.id = "aurelion.pipelines.separator";
+    super("———", vscode.TreeItemCollapsibleState.None);
+    this.id = "aurelion.pipelines.separator.workers";
     this.contextValue = "aurelion.pipelineSeparator";
+    this.description = "";
     this.tooltip = "";
   }
 }
 
-type PipelineNode = PipelineStatusNode | PipelineDefinitionsNode | PipelineSeparatorNode;
+/** Single entry that opens the Workers overview panel — no children
+ *  in the sidebar. The accordion (one block per PID) lives in the
+ *  detail panel. */
+export class WorkersEntryNode extends vscode.TreeItem {
+  readonly kind = "workersEntry" as const;
+
+  constructor() {
+    super("Workers", vscode.TreeItemCollapsibleState.None);
+    this.id = "aurelion.pipelines.workersEntry";
+    this.contextValue = "aurelion.workersEntry";
+    this.iconPath = new vscode.ThemeIcon("server-process");
+    this.command = {
+      command: "aurelion.openDetailPanel",
+      title: "Open workers overview",
+      arguments: [{
+        kind: "workers",
+        ctxKey: "workers",
+      }],
+    };
+  }
+}
+
+type PipelineNode = PipelineStatusNode | PipelineSeparatorNode | WorkersEntryNode;
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
@@ -74,16 +78,11 @@ export class PipelinesTreeDataProvider
   private readonly nodes: PipelineNode[];
 
   constructor() {
-    const built: PipelineNode[] = [];
-    for (const def of buildPipelineStatusDefs()) {
-      if (def.key === "definitions") {
-        built.push(new PipelineDefinitionsNode(def));
-        built.push(new PipelineSeparatorNode());
-      } else {
-        built.push(new PipelineStatusNode(def));
-      }
-    }
-    this.nodes = built;
+    this.nodes = [
+      ...buildPipelineStatusDefs().map((def) => new PipelineStatusNode(def)),
+      new PipelineSeparatorNode(),
+      new WorkersEntryNode(),
+    ];
   }
 
   getTreeItem(element: PipelineNode): vscode.TreeItem {

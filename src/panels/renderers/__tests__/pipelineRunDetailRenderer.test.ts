@@ -7,13 +7,11 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  pipelineRunDetailHeaderColumns,
-  buildPipelineRunDetailHeaderRows,
-  pipelineRunDetailStepsColumns,
-  buildPipelineRunDetailStepsSection,
+  buildPipelineRunEntityHeader,
+  buildPipelineRunArgsSection,
   TERMINAL_RUN_STATUSES,
 } from "../pipelineRunDetailRenderer";
-import type { PipelineRunDetailFromApi, StepRunSummaryFromApi } from "../../../api/types";
+import type { PipelineRunDetailFromApi } from "../../../api/types";
 
 function makeDetail(overrides: Partial<PipelineRunDetailFromApi> = {}): PipelineRunDetailFromApi {
   return {
@@ -35,130 +33,167 @@ function makeDetail(overrides: Partial<PipelineRunDetailFromApi> = {}): Pipeline
   };
 }
 
-function makeStep(overrides: Partial<StepRunSummaryFromApi> = {}): StepRunSummaryFromApi {
-  return {
-    id: "step-uuid-1",
-    step_name: "fetch-data",
-    attempt: 1,
-    status: "running",
-    started_at: "2026-05-11T10:00:01Z",
-    finished_at: null,
-    error: null,
-    ...overrides,
-  };
-}
+describe("buildPipelineRunEntityHeader", () => {
+  it("title_is_pipeline_name_dot_short_run_id", () => {
+    const detail = makeDetail({ id: "abcdef01-1234-5678-9abc-deadbeefcafe" });
+    const header = buildPipelineRunEntityHeader(detail);
+    assert.equal(header.title, "my-pipeline · abcdef01");
+  });
 
-describe("pipelineRunDetailHeaderColumns", () => {
-  it("columns_match_spec", () => {
-    assert.deepEqual(pipelineRunDetailHeaderColumns(), ["Field", "Value"]);
+  it("status_field_is_badge_with_status_tone", () => {
+    const detail = makeDetail({ status: "failed" });
+    const header = buildPipelineRunEntityHeader(detail);
+    const statusField = header.fields.find((f) => f.label === "Status");
+    assert.ok(statusField);
+    assert.equal(statusField.display, "badge");
+    assert.equal(statusField.tone, "failed");
+    assert.equal(statusField.value, "failed");
+  });
+
+  it("trigger_field_is_badge_with_trigger_tone", () => {
+    const detail = makeDetail({ trigger_source: "mq" });
+    const header = buildPipelineRunEntityHeader(detail);
+    const triggerField = header.fields.find((f) => f.label === "Trigger");
+    assert.ok(triggerField);
+    assert.equal(triggerField.display, "badge");
+    assert.equal(triggerField.tone, "mq");
+  });
+
+  it("pipeline_field_carries_version_in_subline", () => {
+    const detail = makeDetail({ pipeline_name: "smoke.echo", pipeline_version: 3 });
+    const header = buildPipelineRunEntityHeader(detail);
+    const pipelineField = header.fields.find((f) => f.label === "Pipeline");
+    assert.ok(pipelineField);
+    assert.equal(pipelineField.value, "smoke.echo");
+    assert.equal(pipelineField.subline?.value, "v3");
+  });
+
+  it("error_field_only_present_when_non_empty", () => {
+    const okHeader = buildPipelineRunEntityHeader(makeDetail({ error: null }));
+    assert.equal(okHeader.fields.find((f) => f.label === "Error"), undefined);
+    const failedHeader = buildPipelineRunEntityHeader(
+      makeDetail({ error: "step boom failed" }),
+    );
+    const errField = failedHeader.fields.find((f) => f.label === "Error");
+    assert.ok(errField);
+    assert.equal(errField.value, "step boom failed");
+  });
+
+  it("nullable_finished_timestamp_falls_back_to_em_dash", () => {
+    const detail = makeDetail({ finished_at: null });
+    const header = buildPipelineRunEntityHeader(detail);
+    assert.equal(header.fields.find((f) => f.label === "Finished")?.value, "—");
+  });
+
+  it("Current_step_field_is_dropped_from_the_header", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail({ current_step: "step-x" }));
+    assert.equal(header.fields.find((f) => f.label === "Current step"), undefined);
+  });
+
+  it("timestamps_render_in_UTC_yyyy_mm_dd_hh_mm_ss_format", () => {
+    const detail = makeDetail({
+      status: "completed",
+      started_at:  "2026-05-29T20:24:45.939994Z",
+      finished_at: "2026-05-29T20:24:45.950821Z",
+      created_at:  "2026-05-29T20:24:45.16618Z",
+    });
+    const header = buildPipelineRunEntityHeader(detail);
+    assert.equal(header.fields.find((f) => f.label === "Started")?.value,   "UTC 2026-05-29 20:24:45");
+    assert.equal(header.fields.find((f) => f.label === "Finished")?.value,  "UTC 2026-05-29 20:24:45");
+    assert.equal(header.fields.find((f) => f.label === "Published")?.value, "UTC 2026-05-29 20:24:45");
+  });
+
+  it("finish_slot_label_swaps_to_Cancelled_when_status_is_cancelled", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail({ status: "cancelled" }));
+    assert.ok(header.fields.find((f) => f.label === "Cancelled"));
+    assert.equal(header.fields.find((f) => f.label === "Finished"), undefined);
+  });
+
+  it("finish_slot_label_swaps_to_Failed_when_status_is_failed", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail({ status: "failed" }));
+    assert.ok(header.fields.find((f) => f.label === "Failed"));
+    assert.equal(header.fields.find((f) => f.label === "Finished"), undefined);
+  });
+
+  it("Updated_field_is_dropped_from_the_header", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail());
+    assert.equal(header.fields.find((f) => f.label === "Updated"), undefined);
+  });
+
+  it("Published_sits_before_Started_in_chronological_order", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail({ status: "completed" }));
+    const labels = header.fields.map((f) => f.label);
+    const pubIdx     = labels.indexOf("Published");
+    const startedIdx = labels.indexOf("Started");
+    const finIdx     = labels.indexOf("Finished");
+    assert.ok(pubIdx >= 0 && startedIdx >= 0 && finIdx >= 0);
+    assert.ok(pubIdx < startedIdx);
+    assert.ok(startedIdx < finIdx);
+  });
+
+  it("Run_ID_sits_in_the_top_band_before_timestamps", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail());
+    const labels = header.fields.map((f) => f.label);
+    const runIdIdx     = labels.indexOf("Run ID");
+    const publishedIdx = labels.indexOf("Published");
+    assert.ok(runIdIdx >= 0 && publishedIdx >= 0);
+    assert.ok(runIdIdx < publishedIdx);
+  });
+
+  it("pipeline_field_has_no_copy_button", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail());
+    assert.equal(header.fields.find((f) => f.label === "Pipeline")?.copy, false);
+  });
+
+  it("timestamp_copy_payload_is_the_raw_ISO_not_the_pretty_string", () => {
+    const detail = makeDetail({
+      status: "cancelled",
+      created_at:  "2026-05-29T20:24:45.16618Z",
+      started_at:  "2026-05-29T20:24:47.957123Z",
+      finished_at: "2026-05-29T20:24:49.235993Z",
+    });
+    const header = buildPipelineRunEntityHeader(detail);
+    assert.equal(header.fields.find((f) => f.label === "Published")?.copy, "2026-05-29T20:24:45.16618Z");
+    assert.equal(header.fields.find((f) => f.label === "Started")?.copy,   "2026-05-29T20:24:47.957123Z");
+    assert.equal(header.fields.find((f) => f.label === "Cancelled")?.copy, "2026-05-29T20:24:49.235993Z");
+  });
+
+  it("timestamp_copy_is_false_when_value_is_null", () => {
+    const header = buildPipelineRunEntityHeader(makeDetail({ finished_at: null }));
+    assert.equal(header.fields.find((f) => f.label === "Finished")?.copy, false);
+  });
+
+  it("run_id_is_value_display_for_copy_button_and_content_hash_is_omitted", () => {
+    const detail = makeDetail({ id: "uuid-x", content_hash: "sha-y" });
+    const header = buildPipelineRunEntityHeader(detail);
+    const runIdField = header.fields.find((f) => f.label === "Run ID");
+    assert.ok(runIdField);
+    assert.equal(runIdField.display, undefined);
+    assert.equal(runIdField.value, "uuid-x");
+    assert.equal(header.fields.find((f) => f.label === "Content hash"), undefined);
   });
 });
 
-describe("buildPipelineRunDetailHeaderRows", () => {
-  it("header_rows_include_all_documented_fields", () => {
-    const detail = makeDetail();
-    const rows = buildPipelineRunDetailHeaderRows(detail);
-    const fieldIds = rows.map((r) => r.id);
-    const expected = [
-      "pipeline_name",
-      "version",
-      "status",
-      "trigger_source",
-      "current_step",
-      "started_at",
-      "finished_at",
-      "created_at",
-      "updated_at",
-      "error",
-      "content_hash",
-      "args",
-    ];
-    assert.equal(rows.length, expected.length);
-    assert.deepEqual(fieldIds, expected);
+describe("buildPipelineRunArgsSection", () => {
+  it("returns_undefined_when_args_is_empty", () => {
+    const section = buildPipelineRunArgsSection(makeDetail({ args: {} }));
+    assert.equal(section, undefined);
   });
 
-  it("header_args_renders_as_pretty_json_with_json_cell_kind", () => {
-    const detail = makeDetail({ args: { a: 1, b: [2] } });
-    const rows = buildPipelineRunDetailHeaderRows(detail);
-    const argsRow = rows.find((r) => r.id === "args");
-    assert.ok(argsRow, "args row must exist");
-    const cell = argsRow.cells[1];
+  it("renders_pretty_json_when_args_present", () => {
+    const section = buildPipelineRunArgsSection(makeDetail({ args: { a: 1, b: [2] } }));
+    assert.ok(section);
+    assert.equal(section.title, "Entrypoint args");
+    assert.equal(section.rows.length, 1);
+    const cell = section.rows[0].cells[0];
     assert.equal(cell.kind, "json");
     assert.equal(cell.value, '{\n  "a": 1,\n  "b": [\n    2\n  ]\n}');
   });
 
-  it("header_null_finished_at_renders_empty_string", () => {
-    const detail = makeDetail({ finished_at: null });
-    const rows = buildPipelineRunDetailHeaderRows(detail);
-    const finishedRow = rows.find((r) => r.id === "finished_at");
-    assert.ok(finishedRow, "finished_at row must exist");
-    assert.equal(finishedRow.cells[1].value, "");
-  });
-
-  it("header_empty_args_renders_empty_object_literal", () => {
-    const detail = makeDetail({ args: {} });
-    const rows = buildPipelineRunDetailHeaderRows(detail);
-    const argsRow = rows.find((r) => r.id === "args");
-    assert.ok(argsRow);
-    assert.equal(argsRow.cells[1].value, "{}");
-  });
-});
-
-describe("pipelineRunDetailStepsColumns", () => {
-  it("steps_section_columns_match_spec", () => {
-    assert.deepEqual(pipelineRunDetailStepsColumns(), [
-      "Step",
-      "Attempt",
-      "Status",
-      "Started",
-      "Finished",
-      "Error",
-    ]);
-  });
-});
-
-describe("buildPipelineRunDetailStepsSection", () => {
-  it("steps_section_one_row_per_step_in_order", () => {
-    const steps = [
-      makeStep({ id: "s1", step_name: "alpha" }),
-      makeStep({ id: "s2", step_name: "beta" }),
-      makeStep({ id: "s3", step_name: "gamma" }),
-    ];
-    const detail = makeDetail({ steps });
-    const section = buildPipelineRunDetailStepsSection(detail);
-    assert.equal(section.rows.length, 3);
-    assert.equal(section.rows[0].id, "alpha");
-    assert.equal(section.rows[1].id, "beta");
-    assert.equal(section.rows[2].id, "gamma");
-    assert.equal(section.rows[0].cells[0].value, "alpha");
-  });
-
-  it("steps_section_has_clickable_meta", () => {
-    const detail = makeDetail({ steps: [makeStep()] });
-    const section = buildPipelineRunDetailStepsSection(detail);
-    assert.equal(section.meta?.clickable, "1");
-    assert.equal(section.meta?.routingKey, "steps");
-  });
-
-  it("steps_section_empty_steps_yields_placeholder_row", () => {
-    const detail = makeDetail({ steps: [] });
-    const section = buildPipelineRunDetailStepsSection(detail);
-    assert.equal(section.rows.length, 1);
-    assert.equal(section.rows[0].id, "no-steps");
-    assert.equal(section.rows[0].cells[0].value, "No steps yet");
-  });
-
-  it("steps_section_step_row_has_no_actions", () => {
-    const steps = [makeStep({ id: "s1" })];
-    const detail = makeDetail({ steps });
-    const section = buildPipelineRunDetailStepsSection(detail);
-    assert.equal(section.rows[0].actions, undefined);
-  });
-
-  it("steps_section_title_is_Steps", () => {
-    const detail = makeDetail({ steps: [] });
-    const section = buildPipelineRunDetailStepsSection(detail);
-    assert.equal(section.title, "Steps");
+  it("entrypoint_args_section_is_placed_above_dag", () => {
+    const section = buildPipelineRunArgsSection(makeDetail({ args: { x: 1 } }));
+    assert.ok(section);
+    assert.equal(section.meta?.placement, "aboveDag");
   });
 });
 

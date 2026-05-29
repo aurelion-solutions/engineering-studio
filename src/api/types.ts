@@ -459,6 +459,8 @@ export type PersonFromApi = {
   id: string;
   external_id: string;
   full_name: string;
+  created_at: string;
+  updated_at: string;
 };
 
 /** GET /api/v0/persons — paginated envelope */
@@ -477,54 +479,120 @@ export type PersonAttributeFromApi = {
   value: string;
 };
 
-// ─── Inventory: Employee ────────────────────────────────────────────────────
+// ─── Inventory: Employment ──────────────────────────────────────────────────
 
-/** GET /api/v0/employees / GET /api/v0/employees/{id} */
-export type EmployeeFromApi = {
+/** GET /api/v0/employments / GET /api/v0/employments/{id} */
+export type EmploymentFromApi = {
   id: string;
   person_id: string;
-  is_locked: boolean;
-  description: string | null;
+  code: string;
+  start_date: string;
+  end_date: string | null;
   org_unit_id: string | null;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
-/** GET /api/v0/employees — paginated envelope */
-export type EmployeeListResponse = {
-  items: EmployeeFromApi[];
+/** GET /api/v0/employments — paginated envelope */
+export type EmploymentListResponse = {
+  items: EmploymentFromApi[];
   total: number;
   limit: number;
   offset: number;
 };
 
-/** GET /api/v0/employees/{id}/attributes */
-export type EmployeeAttributeFromApi = {
+/** GET /api/v0/employments/{id}/attributes */
+export type EmploymentAttributeFromApi = {
   id: string;
-  employee_id: string;
+  employment_id: string;
   key: string;
   value: string;
 };
 
-// ─── Inventory: NHI ─────────────────────────────────────────────────────────
+// ─── Inventory: Workload ────────────────────────────────────────────────────
 
-/** GET /api/v0/nhi / GET /api/v0/nhi/{id} */
-export type NHIFromApi = {
+/** GET /api/v0/workloads / GET /api/v0/workloads/{id} */
+export type WorkloadFromApi = {
   id: string;
   external_id: string;
-  nhi_kind: string;
-  status: string;
+  name: string;
+  description: string | null;
+  owner_employment_id: string | null;
+  application_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** GET /api/v0/workloads/{id}/attributes */
+export type WorkloadAttributeFromApi = {
+  id: string;
+  workload_id: string;
+  key: string;
+  value: string;
+};
+
+// ─── Inventory: OrgUnit ─────────────────────────────────────────────────────
+
+/** GET /api/v0/org-units / GET /api/v0/org-units/{id} */
+export type OrgUnitFromApi = {
+  id: string;
+  external_id: string;
+  name: string;
+  parent_id: string | null;
+  description: string | null;
+  is_internal: boolean;
   created_at: string;
   updated_at: string;
 };
 
 // ─── Inventory: EmployeeRecord ───────────────────────────────────────────────
 
+/** GET /api/v0/principals / GET /api/v0/principals/{id} */
+export type PrincipalFromApi = {
+  id: string;
+  external_id: string;
+  kind: "employment" | "workload" | "customer";
+  principal_employment_id: string | null;
+  principal_workload_id:   string | null;
+  principal_customer_id:   string | null;
+  status: string;
+  is_locked: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+/** GET /api/v0/principals/{id}/attributes */
+export type PrincipalAttributeFromApi = {
+  id: string;
+  principal_id: string;
+  key: string;
+  value: string;
+};
+
 /** GET /api/v0/employee-records / GET /api/v0/employee-records/{id} */
 export type EmployeeRecordFromApi = {
   id: string;
   external_id: string;
-  employee_id: string | null;
-  created_at: string;
-  updated_at: string;
+  application_id: string;
+  description: string | null;
+};
+
+/** GET /api/v0/employee-records/{id}/attributes */
+export type EmployeeRecordAttributeFromApi = {
+  id: string;
+  employee_record_id: string;
+  key: string;
+  value: string;
+};
+
+/** GET /api/v0/employee-record-matches and GET /api/v0/employee-records/{id}/match */
+export type EmployeeRecordMatchFromApi = {
+  id: string;
+  employee_record_id: string;
+  person_id: string;
+  employment_id: string;
+  matched_via_determinator: boolean;
 };
 
 // ─── Access Analysis: Capability ────────────────────────────────────────────
@@ -943,7 +1011,16 @@ export type PipelineRunSummaryFromApi = {
   updated_at: string;
 };
 
-/** Mirror of StepRunSummary (orchestrator/schemas.py) */
+/**
+ * Mirror of one step_run row.
+ *
+ * The backplane endpoint
+ * GET /api/v0/pipelines/runs/{id} returns the full row — including
+ * `args` (the resolved-template inputs the runner handed the action)
+ * and `result` (whatever the handler returned). Both are optional in
+ * the wire schema so older payloads (or pre-Step-completion rows)
+ * still type-check.
+ */
 export type StepRunSummaryFromApi = {
   id: string;
   step_name: string;
@@ -952,27 +1029,54 @@ export type StepRunSummaryFromApi = {
   started_at: string | null;
   finished_at: string | null;
   error: string | null;
+  args?: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
 };
 
-/** Mirror of PipelineRunDetail (orchestrator/schemas.py) */
+/**
+ * Flat detail view used by the panel renderers.
+ *
+ * Wire shape is `{ run: PipelineRun, steps: StepRun[] }`
+ * (GET /api/v0/pipelines/runs/{id} in aurelion-backplane);
+ * `fetchPipelineRunDetail` flattens it into this shape so downstream
+ * code keeps a single model.
+ */
 export type PipelineRunDetailFromApi = PipelineRunSummaryFromApi & {
   args: Record<string, unknown>;
   steps: StepRunSummaryFromApi[];
 };
 
-/** Mirror of StepRunDetail (orchestrator/schemas.py) */
+/** Wire envelope returned by GET /api/v0/pipelines/runs/{id}. */
+export type PipelineRunDetailEnvelopeFromApi = {
+  run: PipelineRunSummaryFromApi & { args: Record<string, unknown> };
+  steps: StepRunSummaryFromApi[];
+};
+
+/**
+ * Wire envelope returned by GET /api/v0/pipelines/runs and the
+ * per-pipeline list GET /api/v0/pipelines/{name}/runs.
+ */
+export type PipelineRunsEnvelopeFromApi = {
+  items: PipelineRunSummaryFromApi[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+/** Step detail — extends summary with args + result. */
 export type StepRunDetailFromApi = StepRunSummaryFromApi & {
   args: Record<string, unknown>;
   result: Record<string, unknown> | null;
 };
 
-/** POST /api/v0/pipeline-runs/{run_id}/cancel — 200 response */
+/** POST /api/v0/pipelines/runs/{run_id}/cancel — 200 response */
 export type CancelPipelineRunResponseFromApi = {
   run_id: string;
   status: "cancelled" | "cancelling";
+  sync: boolean;
 };
 
-/** POST /api/v0/pipeline-runs/{run_id}/retry — 201 response */
+/** POST /api/v0/pipelines/runs/{run_id}/retry — 201 response */
 export type RetryPipelineRunResponseFromApi = {
   run_id: string;
   retry_of_run_id: string;
@@ -1001,6 +1105,11 @@ export type PipelineSummaryFromApi = {
   description: string | null;
   step_count: number;
   triggers: PipelineTriggerSpecFromApi[];
+  /** Disk path of the YAML the loader read. Lets the cartridge view
+   *  map a `file/path` row to its registry `name` (the basename alone
+   *  isn't enough for namespaced cartridges like `journey.joiner`). */
+  source_path?: string;
+  content_hash?: string;
 };
 
 /** Mirror of PipelineDetail (orchestrator/schemas.py:43-48) — GET /api/v0/pipelines/{name}. */
@@ -1011,16 +1120,75 @@ export type PipelineDetailFromApi = PipelineSummaryFromApi & {
   source_path: string;
 };
 
-/** POST /api/v0/pipeline-runs — request body. */
+/**
+ * POST /api/v0/pipelines/{name}/runs — request body.
+ *
+ * The pipeline name lives in the URL path, not the body.
+ * pipeline_version is optional — when omitted the loaded version is used.
+ */
 export type CreatePipelineRunRequest = {
-  pipeline_name: string;
+  pipeline_version?: number;
   args?: Record<string, unknown>;
 };
 
-/** POST /api/v0/pipeline-runs — 200 or 201 response. */
+/** POST /api/v0/pipelines/{name}/runs — 200 or 201 response. */
 export type CreatePipelineRunResponseFromApi = {
-  pipeline_run_id: string;
-  status: PipelineRunStatus;
+  run_id: string;
+  pipeline_name: string;
   pipeline_version: number;
+  status: PipelineRunStatus;
   created: boolean;
+};
+
+// ─── Cartridges (read-only) ──────────────────────────────────────────────────
+
+/** Mirror of CartridgeListItem — GET /api/v0/cartridges. */
+export type CartridgeListItemFromApi = {
+  id: string;
+  pipeline_count: number;
+  policy_count: number;
+};
+
+/** Mirror of CartridgeDetail — GET /api/v0/cartridges/{id}. */
+export type CartridgeDetailFromApi = {
+  id: string;
+  root: string;
+  pipeline_count: number;
+  policy_count: number;
+};
+
+/** Mirror of PipelineFileItem — GET /api/v0/cartridges/{id}/pipelines.
+ *  The same wire shape is reused for `/policies`. */
+export type CartridgeFileItemFromApi = {
+  file: string;
+  path: string;
+};
+
+// ─── Orchestrator: Workers (derived) ─────────────────────────────────────────
+
+/** Mirror of WorkerSummary — GET /api/v0/workers item.
+ *  Registry row from worker_slots joined with active-run aggregates
+ *  from pipeline_runs. Idle slots appear with active_runs = 0. */
+export type WorkerSummaryFromApi = {
+  worker_id: string;
+  hostname: string;
+  pid: number;
+  slot_index: number;
+  started_at: string;
+  last_heartbeat_at: string;
+  /** Readonly free-form labels carried by every slot of the process.
+   *  Sourced from AURELION_WORKER_TAGS at worker startup. Shared across
+   *  every slot of the same process by construction. */
+  tags: string[];
+  active_runs: number;
+  earliest_run_started_at?: string | null;
+  /** When the slot currently holds an in-flight run, these point at it.
+   *  Both null for idle slots. */
+  current_run_id?: string | null;
+  current_pipeline_name?: string | null;
+};
+
+/** Wire envelope returned by GET /api/v0/workers. */
+export type WorkerListResponseFromApi = {
+  items: WorkerSummaryFromApi[];
 };

@@ -60,10 +60,16 @@ function clearModuleCache(): void {
 
 type PipelinesTriggerModule = {
   fetchPipelines: () => Promise<unknown[]>;
-  triggerPipelineRun: (req: {
+  triggerPipelineRun: (
+    pipelineName: string,
+    req?: { args?: Record<string, unknown>; pipeline_version?: number },
+  ) => Promise<{
+    run_id: string;
     pipeline_name: string;
-    args?: Record<string, unknown>;
-  }) => Promise<{ pipeline_run_id: string; status: string; pipeline_version: number; created: boolean }>;
+    pipeline_version: number;
+    status: string;
+    created: boolean;
+  }>;
   TriggerPipelineRunError: new (status: number, detail: string) => Error & { status: number; detail: string };
 };
 
@@ -146,11 +152,12 @@ describe("triggerPipelineRun", () => {
     clearModuleCache();
   });
 
-  it("POSTs to /api/v0/pipeline-runs with JSON body and Content-Type header, returns body on 201", async () => {
+  it("POSTs to /api/v0/pipelines/{name}/runs with JSON body and Content-Type header, returns body on 201", async () => {
     const fakeResponse = {
-      pipeline_run_id: "run-abc-123",
-      status: "pending",
+      run_id: "run-abc-123",
+      pipeline_name: "pipe-a",
       pipeline_version: 1,
+      status: "pending",
       created: true,
     };
     let capturedUrl = "";
@@ -171,17 +178,20 @@ describe("triggerPipelineRun", () => {
     clearModuleCache();
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { triggerPipelineRun } = require(CLIENT_PATH) as PipelinesTriggerModule;
-    const result = await triggerPipelineRun({ pipeline_name: "pipe-a", args: { key: "val" } });
-    assert.ok(capturedUrl.endsWith("/api/v0/pipeline-runs"), `URL should end with /api/v0/pipeline-runs, got: ${capturedUrl}`);
+    const result = await triggerPipelineRun("pipe-a", { args: { key: "val" } });
+    assert.ok(
+      capturedUrl.endsWith("/api/v0/pipelines/pipe-a/runs"),
+      `URL should end with /api/v0/pipelines/pipe-a/runs, got: ${capturedUrl}`,
+    );
     assert.equal(capturedMethod, "POST");
     assert.equal(capturedContentType, "application/json");
-    assert.ok(capturedBody.includes("pipe-a"), "body should contain pipeline name");
+    assert.ok(capturedBody.includes('"key":"val"'), "body should contain args");
     assert.deepEqual(result, fakeResponse);
   });
 
   it("returns body on 200 (idempotent re-hit) without throwing", async () => {
     const fakeResponse = {
-      pipeline_run_id: "run-existing",
+      run_id: "run-existing",
       status: "running",
       pipeline_version: 1,
       created: false,
@@ -196,7 +206,7 @@ describe("triggerPipelineRun", () => {
     clearModuleCache();
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { triggerPipelineRun } = require(CLIENT_PATH) as PipelinesTriggerModule;
-    const result = await triggerPipelineRun({ pipeline_name: "pipe-a" });
+    const result = await triggerPipelineRun("pipe-a");
     assert.deepEqual(result, fakeResponse);
   });
 
@@ -213,7 +223,7 @@ describe("triggerPipelineRun", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { triggerPipelineRun, TriggerPipelineRunError } = require(CLIENT_PATH) as PipelinesTriggerModule;
     await assert.rejects(
-      () => triggerPipelineRun({ pipeline_name: "bad-pipe" }),
+      () => triggerPipelineRun("bad-pipe"),
       (err: unknown) => {
         assert.ok(err instanceof TriggerPipelineRunError);
         assert.equal((err as { status: number }).status, 422);
@@ -236,7 +246,7 @@ describe("triggerPipelineRun", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { triggerPipelineRun, TriggerPipelineRunError } = require(CLIENT_PATH) as PipelinesTriggerModule;
     await assert.rejects(
-      () => triggerPipelineRun({ pipeline_name: "pipe-a" }),
+      () => triggerPipelineRun("pipe-a"),
       (err: unknown) => {
         assert.ok(err instanceof TriggerPipelineRunError);
         assert.equal((err as { status: number }).status, 404);
@@ -252,7 +262,7 @@ describe("triggerPipelineRun", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { triggerPipelineRun, TriggerPipelineRunError } = require(CLIENT_PATH) as PipelinesTriggerModule;
     await assert.rejects(
-      () => triggerPipelineRun({ pipeline_name: "pipe-a" }),
+      () => triggerPipelineRun("pipe-a"),
       (err: unknown) => {
         assert.ok(err instanceof TriggerPipelineRunError);
         assert.equal((err as { status: number }).status, 500);
@@ -278,7 +288,7 @@ describe("triggerPipelineRun", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { triggerPipelineRun, TriggerPipelineRunError } = require(CLIENT_PATH) as PipelinesTriggerModule;
     await assert.rejects(
-      () => triggerPipelineRun({ pipeline_name: "pipe-a" }),
+      () => triggerPipelineRun("pipe-a"),
       (err: unknown) => {
         assert.ok(err instanceof TriggerPipelineRunError);
         assert.equal((err as { status: number }).status, 422);

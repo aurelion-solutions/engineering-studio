@@ -4,6 +4,7 @@ import { ApplicationsTreeDataProvider } from "./integrations/applications/tree";
 import { InventoryTreeDataProvider } from "./integrations/inventory/tree";
 import { AccessAnalysisTreeDataProvider } from "./integrations/accessAnalysis/tree";
 import { StatusBarController } from "./integrations/statusBar/controller";
+import { backplaneReachability } from "./api/reachability";
 import { LogDocumentContentProvider } from "./integrations/logs/contentProvider";
 import { LOGS_SCHEME } from "./integrations/logs/uri";
 import { LogStreamer } from "./integrations/logs/streamer";
@@ -21,6 +22,7 @@ import { TriggerRunPanelController } from "./panels/TriggerRunPanelController";
 import { LakeViewProvider } from "./integrations/lake/tree";
 import { fetchLakeBatches, fetchLakeStatus, getApiBaseUrl } from "./api/platformClient";
 import { PipelinesTreeDataProvider } from "./integrations/pipelines/tree";
+import { CartridgesTreeDataProvider } from "./integrations/cartridges/tree";
 import { LiveSchemaCache } from "./integrations/pipelines/schema/liveSchemaCache";
 import { fetchLivePipelineSchema } from "./integrations/pipelines/schema/liveSchemaFetcher";
 import * as yamlSchemaContributor from "./integrations/pipelines/schema/yamlSchemaContributor";
@@ -79,41 +81,51 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // ─── Events tree ─────────────────────────────────────────────────────────────
   const eventsProvider = new EventsTreeDataProvider();
-  context.subscriptions.push(
-    vscode.window.createTreeView("aurelion.engineeringStudio.eventsView", {
-      treeDataProvider: eventsProvider,
-    }),
+  const eventsTreeView = vscode.window.createTreeView(
+    "aurelion.engineeringStudio.eventsView",
+    { treeDataProvider: eventsProvider },
   );
+  context.subscriptions.push(eventsTreeView);
   context.subscriptions.push(eventsProvider);
 
   // ─── Logs levels tree ─────────────────────────────────────────────────────────
   const logsLevelsProvider = new LogsLevelsTreeDataProvider();
-  context.subscriptions.push(
-    vscode.window.createTreeView("aurelion.engineeringStudio.logsView", {
-      treeDataProvider: logsLevelsProvider,
-    }),
+  const logsLevelsTreeView = vscode.window.createTreeView(
+    "aurelion.engineeringStudio.logsView",
+    { treeDataProvider: logsLevelsProvider },
   );
+  context.subscriptions.push(logsLevelsTreeView);
   context.subscriptions.push(logsLevelsProvider);
 
   // ─── Lake tree ────────────────────────────────────────────────────────────────
   const lakeProvider = new LakeViewProvider(fetchLakeStatus, () =>
     fetchLakeBatches({ limit: 50 }),
   );
-  context.subscriptions.push(
-    vscode.window.createTreeView("aurelion.engineeringStudio.lakeView", {
-      treeDataProvider: lakeProvider,
-    }),
+  const lakeTreeView = vscode.window.createTreeView(
+    "aurelion.engineeringStudio.lakeView",
+    { treeDataProvider: lakeProvider },
   );
+  context.subscriptions.push(lakeTreeView);
   context.subscriptions.push(lakeProvider);
 
-  // ─── Pipelines tree ───────────────────────────────────────────────────────────
+  // ─── Pipelines tree (status buckets + Workers entry) ─────────────────────────
   const pipelinesProvider = new PipelinesTreeDataProvider();
-  context.subscriptions.push(
-    vscode.window.createTreeView("aurelion.engineeringStudio.pipelinesView", {
-      treeDataProvider: pipelinesProvider,
-    }),
+  const pipelinesTreeView = vscode.window.createTreeView(
+    "aurelion.engineeringStudio.pipelinesView",
+    { treeDataProvider: pipelinesProvider },
   );
+  context.subscriptions.push(pipelinesTreeView);
   context.subscriptions.push(pipelinesProvider);
+
+  // ─── Cartridges tree ──────────────────────────────────────────────────────────
+  const cartridgesProvider = new CartridgesTreeDataProvider(extensionChannel);
+  const cartridgesTreeView = vscode.window.createTreeView(
+    "aurelion.engineeringStudio.cartridgesView",
+    { treeDataProvider: cartridgesProvider },
+  );
+  cartridgesProvider.setTreeView(cartridgesTreeView);
+  context.subscriptions.push(cartridgesTreeView);
+  context.subscriptions.push(cartridgesProvider);
 
   // ─── Live pipeline schema merge ───────────────────────────────────────────────
   // Bundled schema loaded once at activation (25d-1 drift guard keeps it valid).
@@ -167,11 +179,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // ─── LLM tree (Models + Inference) ───────────────────────────────────────────
   const llmProvider = new LlmTreeDataProvider();
-  context.subscriptions.push(
-    vscode.window.createTreeView("aurelion.engineeringStudio.llmView", {
-      treeDataProvider: llmProvider,
-    }),
+  const llmTreeView = vscode.window.createTreeView(
+    "aurelion.engineeringStudio.llmView",
+    { treeDataProvider: llmProvider },
   );
+  context.subscriptions.push(llmTreeView);
   context.subscriptions.push(llmProvider);
 
   // ─── Inference panel controller ───────────────────────────────────────────────
@@ -194,15 +206,44 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   context.subscriptions.push(statusBar);
 
-  // Update status bar whenever provider state changes
-  context.subscriptions.push(
-    applicationsProvider.onDidChangeState(() => {
-      statusBar.update({
-        total: applicationsProvider.getAppCount(),
-        unreachable: applicationsProvider.lastRefreshFailed,
-      });
-    }),
-  );
+  // The status bar reflects two pieces of state:
+  //  - Application count (from the applications provider).
+  //  - Backplane reachability (from the process-wide monitor that
+  //    every safeFetch reports into — so any HTTP fetcher across
+  //    the extension, not just the apps poller, can light up the
+  //    footer the instant the backplane port goes down).
+  const pushStatus = (): void => {
+    statusBar.update({
+      total: applicationsProvider.getAppCount(),
+      unreachable: backplaneReachability.current === "unreachable",
+    });
+  };
+  context.subscriptions.push(applicationsProvider.onDidChangeState(pushStatus));
+  context.subscriptions.push(backplaneReachability.onDidChange(pushStatus));
+
+  // The status bar item only shows up while the user is actually
+  // looking at the Aurelion activity container. We track that by
+  // OR-ing the .visible flag of every tree view we own: when the
+  // user switches to a different activity (Explorer, SCM, …) all of
+  // them flip to invisible at once.
+  const aurelionTreeViews: vscode.TreeView<unknown>[] = [
+    applicationsTreeView as vscode.TreeView<unknown>,
+    inventoryTreeView as vscode.TreeView<unknown>,
+    accessAnalysisTreeView as vscode.TreeView<unknown>,
+    eventsTreeView as vscode.TreeView<unknown>,
+    logsLevelsTreeView as vscode.TreeView<unknown>,
+    lakeTreeView as vscode.TreeView<unknown>,
+    pipelinesTreeView as vscode.TreeView<unknown>,
+    cartridgesTreeView as vscode.TreeView<unknown>,
+    llmTreeView as vscode.TreeView<unknown>,
+  ];
+  const refreshActivity = (): void => {
+    statusBar.setActivityActive(aurelionTreeViews.some((v) => v.visible));
+  };
+  for (const view of aurelionTreeViews) {
+    context.subscriptions.push(view.onDidChangeVisibility(refreshActivity));
+  }
+  refreshActivity();
 
   // ─── Log infrastructure ──────────────────────────────────────────────────────
   const logsProvider = new LogDocumentContentProvider();
@@ -259,6 +300,12 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
+  context.subscriptions.push(
+    vscode.commands.registerCommand("aurelion.refreshCartridges", () => {
+      void cartridgesProvider.refresh();
+    }),
+  );
+
   // Palette-hidden commands — dispatch happens exclusively through the panel
   // webview message handler (pipelineAction). Registered here only to satisfy
   // the package.json ↔ activate completeness gate.
@@ -304,12 +351,6 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.commands.executeCommand(
         "workbench.view.extension.aurelion-engineering-studio",
       );
-    }),
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand("aurelion.refreshInventory", () => {
-      inventoryProvider.refresh();
     }),
   );
 
@@ -526,6 +567,7 @@ export function activate(context: vscode.ExtensionContext): void {
         triggerRunPanels.notifyApiBaseChanged();
         lakeProvider.refresh();
         pipelinesProvider.refresh();
+        void cartridgesProvider.refresh();
         void refreshLiveSchema();
       }
       if (
@@ -556,6 +598,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   void applicationsProvider.refresh();
+  void cartridgesProvider.refresh();
 
   const initialInterval = vscode.workspace
     .getConfiguration("aurelion.engineeringStudio")

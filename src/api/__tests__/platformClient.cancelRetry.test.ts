@@ -108,7 +108,7 @@ describe("cancelPipelineRun", () => {
     const { cancelPipelineRun } = require(CLIENT_PATH) as CancelRetryModule;
     const res = await cancelPipelineRun(runId);
 
-    assert.ok(lastFetchUrl?.endsWith(`/api/v0/pipeline-runs/${runId}/cancel`));
+    assert.ok(lastFetchUrl?.endsWith(`/api/v0/pipelines/runs/${runId}/cancel`));
     assert.equal(lastFetchInit?.method, "POST");
     assert.equal(res.status, "cancelled");
   });
@@ -161,7 +161,7 @@ describe("retryPipelineRun", () => {
     const { retryPipelineRun } = require(CLIENT_PATH) as CancelRetryModule;
     const res = await retryPipelineRun(runId);
 
-    assert.ok(lastFetchUrl?.endsWith(`/api/v0/pipeline-runs/${runId}/retry`));
+    assert.ok(lastFetchUrl?.endsWith(`/api/v0/pipelines/runs/${runId}/retry`));
     assert.equal(lastFetchInit?.method, "POST");
     assert.equal(res.retry_of_run_id, runId);
   });

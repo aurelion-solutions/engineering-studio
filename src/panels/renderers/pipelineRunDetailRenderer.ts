@@ -10,7 +10,7 @@ import type {
   StepRunSummaryFromApi,
   StepRunStatus,
 } from "../../api/types";
-import type { PanelRow, Section } from "../types";
+import type { EntityHeader, Section } from "../types";
 import {
   classifyStep,
   buildNodeLabel,
@@ -28,10 +28,6 @@ export const TERMINAL_RUN_STATUSES: ReadonlySet<PipelineRunStatus> = new Set([
   "cancelled",
 ]);
 
-export function pipelineRunDetailHeaderColumns(): string[] {
-  return ["Field", "Value"];
-}
-
 function formatArgs(args: Record<string, unknown>): string {
   try {
     return JSON.stringify(args, null, 2);
@@ -40,64 +36,99 @@ function formatArgs(args: Record<string, unknown>): string {
   }
 }
 
-export function buildPipelineRunDetailHeaderRows(
+/**
+ * Format an ISO-8601 timestamp the same way applicationRenderer does:
+ * `UTC 2026-05-29 20:24:47`. Returns the em-dash placeholder for
+ * absent values so callers can pass nullable fields straight in.
+ * Falls back to the original ISO string when the pattern doesn't
+ * match — defensive, we don't want to drop data on a malformed wire
+ * payload.
+ */
+function formatTs(iso: string | null | undefined): string {
+  if (iso === null || iso === undefined || iso === "") {
+    return "—";
+  }
+  const m = /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(iso);
+  return m ? `UTC ${m[1]} ${m[2]}` : iso;
+}
+
+/**
+ * Build the EntityHeader for a pipeline run detail panel — same
+ * pattern as Workload / OrgUnit / EmployeeRecord.
+ *
+ * Title is "<pipeline> · <run-id-short>". Fields are ordered so the
+ * most operationally relevant data (status, current step, timestamps)
+ * sits at the top; bookkeeping fields (content hash, ids) drop to the
+ * bottom and use the value+copy display so the operator can grab the
+ * UUID without selecting the text.
+ */
+/**
+ * Pick the label for the terminal-timestamp slot based on run status.
+ * Active runs and the empty placeholder still read "Finished"; a
+ * cancelled run reads "Cancelled", a failed one "Failed". This is
+ * a label-only change — the underlying `finished_at` timestamp is the
+ * same field.
+ */
+function finishedLabel(status: PipelineRunStatus): string {
+  switch (status) {
+    case "cancelled":
+    case "cancelling":
+      return "Cancelled";
+    case "failed":
+    case "failed_timeout":
+      return "Failed";
+    default:
+      return "Finished";
+  }
+}
+
+export function buildPipelineRunEntityHeader(
   detail: PipelineRunDetailFromApi,
-): PanelRow[] {
-  return [
-    { id: "pipeline_name",  cells: [{ kind: "kv", value: "pipeline_name" },  { kind: "text",   value: detail.pipeline_name }] },
-    { id: "version",        cells: [{ kind: "kv", value: "version" },         { kind: "badge",  value: String(detail.pipeline_version) }] },
-    { id: "status",         cells: [{ kind: "kv", value: "status" },          { kind: "status", value: detail.status }] },
-    { id: "trigger_source", cells: [{ kind: "kv", value: "trigger_source" },  { kind: "text",   value: detail.trigger_source }] },
-    { id: "current_step",   cells: [{ kind: "kv", value: "current_step" },    { kind: "text",   value: detail.current_step ?? "" }] },
-    { id: "started_at",     cells: [{ kind: "kv", value: "started_at" },      { kind: "ts",     value: detail.started_at ?? "" }] },
-    { id: "finished_at",    cells: [{ kind: "kv", value: "finished_at" },     { kind: "ts",     value: detail.finished_at ?? "" }] },
-    { id: "created_at",     cells: [{ kind: "kv", value: "created_at" },      { kind: "ts",     value: detail.created_at }] },
-    { id: "updated_at",     cells: [{ kind: "kv", value: "updated_at" },      { kind: "ts",     value: detail.updated_at }] },
-    { id: "error",          cells: [{ kind: "kv", value: "error" },           { kind: "text",   value: detail.error ?? "" }] },
-    { id: "content_hash",   cells: [{ kind: "kv", value: "content_hash" },    { kind: "text",   value: detail.content_hash }] },
-    { id: "args",           cells: [{ kind: "kv", value: "args" },            { kind: "json",   value: formatArgs(detail.args) }] },
+): EntityHeader {
+  const fields: EntityHeader["fields"] = [
+    { label: "Status",         value: detail.status,            display: "badge", tone: detail.status },
+    { label: "Trigger",        value: detail.trigger_source,    display: "badge", tone: detail.trigger_source },
+    { label: "Pipeline",       value: detail.pipeline_name,     subline: { value: `v${detail.pipeline_version}` }, copy: false },
+    { label: "Run ID",         value: detail.id },
+    { label: "Published",            value: formatTs(detail.created_at),  copy: detail.created_at  ?? false },
+    { label: "Started",              value: formatTs(detail.started_at),  copy: detail.started_at  ?? false },
+    { label: finishedLabel(detail.status), value: formatTs(detail.finished_at), copy: detail.finished_at ?? false },
   ];
-}
+  if (detail.error != null && detail.error !== "") {
+    fields.push({ label: "Error", value: detail.error });
+  }
 
-export function pipelineRunDetailStepsColumns(): string[] {
-  return ["Step", "Attempt", "Status", "Started", "Finished", "Error"];
-}
-
-export function buildPipelineRunDetailStepsSection(
-  detail: PipelineRunDetailFromApi,
-): Section {
-  const rows: PanelRow[] =
-    detail.steps.length === 0
-      ? [
-          {
-            id: "no-steps",
-            cells: [
-              { kind: "text", value: "No steps yet" },
-              { kind: "text", value: "" },
-              { kind: "text", value: "" },
-              { kind: "text", value: "" },
-              { kind: "text", value: "" },
-              { kind: "text", value: "" },
-            ],
-          },
-        ]
-      : detail.steps.map((s) => ({
-          id: s.step_name,
-          cells: [
-            { kind: "text" as const,   value: s.step_name },
-            { kind: "badge" as const,  value: String(s.attempt) },
-            { kind: "status" as const, value: s.status },
-            { kind: "ts" as const,     value: s.started_at ?? "" },
-            { kind: "ts" as const,     value: s.finished_at ?? "" },
-            { kind: "text" as const,   value: s.error ?? "" },
-          ],
-        }));
-
+  const shortId = detail.id.slice(0, 8);
   return {
-    title: "Steps",
-    columns: pipelineRunDetailStepsColumns(),
-    rows,
-    meta: { clickable: "1", routingKey: "steps" },
+    title: `${detail.pipeline_name} · ${shortId}`,
+    fields,
+  };
+}
+
+/**
+ * Args block — single extraSection rendered below the entity header.
+ * Hidden when args is empty so the panel doesn't waste space.
+ */
+export function buildPipelineRunArgsSection(
+  detail: PipelineRunDetailFromApi,
+): Section | undefined {
+  const keys = Object.keys(detail.args);
+  if (keys.length === 0) {
+    return undefined;
+  }
+  return {
+    title: "Entrypoint args",
+    // Empty columns → webview skips the thead row, so the section
+    // title doesn't read twice ("Entrypoint args" → "Entrypoint args"
+    // → JSON).
+    columns: [],
+    rows: [
+      {
+        id: "args",
+        cells: [{ kind: "json", value: formatArgs(detail.args) }],
+      },
+    ],
+    meta: { placement: "aboveDag" },
   };
 }
 
@@ -126,6 +157,14 @@ type RunStepSummary = {
   error: string | null;
   started_at: string | null;
   finished_at: string | null;
+  /**
+   * Resolved step args + handler result, lifted from `run.steps[]` so
+   * the webview can render them inline on DAG-node click without a
+   * second round-trip. Both are optional — older payloads or pre-
+   * completion rows don't carry them.
+   */
+  args?: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
 };
 
 /**
@@ -219,10 +258,18 @@ export function buildPipelineRunDag(
       label: string;
       kind: typeof kind;
       status?: StepRunStatus;
+      /**
+       * String-encoded flag — cytoscape attribute selectors only match
+       * data primitives, not undefined/null. `'true'` when the step has
+       * a real `step_run` record; `'false'` for sentinel orphans (def
+       * step that never ran, e.g. downstream of an early cancel).
+       */
+      did_run?: "true" | "false";
     } = { id: `step_${i}`, name, label, kind };
 
     if (matchedRun !== undefined) {
       nodeData.status = matchedRun.status;
+      nodeData.did_run = "true";
       argsByStep[name] = {
         step_id: matchedRun.id,
         status: matchedRun.status,
@@ -230,6 +277,8 @@ export function buildPipelineRunDag(
         error: matchedRun.error,
         started_at: matchedRun.started_at,
         finished_at: matchedRun.finished_at,
+        args: matchedRun.args,
+        result: matchedRun.result,
       };
     } else {
       // Definition-only step — propagate run-level status when the run is in a
@@ -240,6 +289,7 @@ export function buildPipelineRunDag(
       if (inheritedStatus !== undefined) {
         nodeData.status = inheritedStatus;
       }
+      nodeData.did_run = "false";
       argsByStep[name] = {
         step_id: null,
         status: inheritedStatus ?? "pending",

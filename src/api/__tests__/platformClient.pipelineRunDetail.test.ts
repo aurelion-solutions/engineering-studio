@@ -91,20 +91,25 @@ function restoreFetch(): void {
 
 const runId = "aaaa-1111-bbbb-2222";
 
-const exampleDetail = {
-  id: runId,
-  pipeline_name: "my-pipeline",
-  pipeline_version: 1,
-  content_hash: "abc",
-  status: "completed",
-  trigger_source: "manual",
-  current_step: null,
-  started_at: "2026-05-11T10:00:00Z",
-  finished_at: "2026-05-11T10:01:00Z",
-  error: null,
-  created_at: "2026-05-11T09:59:00Z",
-  updated_at: "2026-05-11T10:01:00Z",
-  args: { env: "prod" },
+// Wire envelope returned by GET /api/v0/pipelines/runs/{id}.
+// fetchPipelineRunDetail flattens this into the legacy shape used by
+// the renderer.
+const exampleEnvelope = {
+  run: {
+    id: runId,
+    pipeline_name: "my-pipeline",
+    pipeline_version: 1,
+    content_hash: "abc",
+    status: "completed",
+    trigger_source: "manual",
+    current_step: null,
+    started_at: "2026-05-11T10:00:00Z",
+    finished_at: "2026-05-11T10:01:00Z",
+    error: null,
+    created_at: "2026-05-11T09:59:00Z",
+    updated_at: "2026-05-11T10:01:00Z",
+    args: { env: "prod" },
+  },
   steps: [
     {
       id: "step-1",
@@ -124,7 +129,7 @@ describe("fetchPipelineRunDetail", () => {
 
   it("fetchPipelineRunDetail_sends_GET_to_correct_path", async () => {
     stubFetch(async () =>
-      new Response(JSON.stringify(exampleDetail), {
+      new Response(JSON.stringify(exampleEnvelope), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }),
@@ -136,15 +141,15 @@ describe("fetchPipelineRunDetail", () => {
     await fetchPipelineRunDetail(runId);
 
     assert.ok(
-      lastFetchUrl?.endsWith(`/api/v0/pipeline-runs/${runId}`),
-      `Expected URL to end with /api/v0/pipeline-runs/${runId}, got: ${lastFetchUrl}`,
+      lastFetchUrl?.endsWith(`/api/v0/pipelines/runs/${runId}`),
+      `Expected URL to end with /api/v0/pipelines/runs/${runId}, got: ${lastFetchUrl}`,
     );
     assert.equal(lastFetchInit, undefined, "GET should not pass init");
   });
 
   it("fetchPipelineRunDetail_returns_parsed_detail", async () => {
     stubFetch(async () =>
-      new Response(JSON.stringify(exampleDetail), {
+      new Response(JSON.stringify(exampleEnvelope), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }),

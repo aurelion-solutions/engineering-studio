@@ -84,6 +84,12 @@
           "name": "Pipelines",
           "icon": "$(rocket)",
           "contextualTitle": "Aurelion"
+        },
+        {
+          "id": "aurelion.engineeringStudio.cartridgesView",
+          "name": "Cartridges",
+          "icon": "$(package)",
+          "contextualTitle": "Aurelion"
         }
       ]
     },
@@ -119,6 +125,10 @@
       {
         "view": "aurelion.engineeringStudio.pipelinesView",
         "contents": "Pipelines surface initialising. List view lands in step 25b."
+      },
+      {
+        "view": "aurelion.engineeringStudio.cartridgesView",
+        "contents": "No cartridges loaded.\n[Refresh Cartridges](command:aurelion.refreshCartridges)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
       }
     ],
     "commands": [
@@ -153,12 +163,6 @@
       {
         "command": "aurelion.focusApplicationsView",
         "title": "Aurelion: Reveal applications view",
-        "category": "Aurelion"
-      },
-      {
-        "command": "aurelion.refreshInventory",
-        "title": "Aurelion: Refresh inventory",
-        "icon": "$(refresh)",
         "category": "Aurelion"
       },
       {
@@ -217,6 +221,12 @@
         "category": "Aurelion"
       },
       {
+        "command": "aurelion.refreshCartridges",
+        "title": "Aurelion: Refresh Cartridges",
+        "icon": "$(refresh)",
+        "category": "Aurelion"
+      },
+      {
         "command": "aurelion.cancelPipelineRun",
         "title": "Aurelion: Cancel pipeline run",
         "category": "Aurelion"
@@ -237,11 +247,6 @@
         {
           "command": "aurelion.refreshApplications",
           "when": "view == aurelion.engineeringStudio.applicationsView",
-          "group": "navigation"
-        },
-        {
-          "command": "aurelion.refreshInventory",
-          "when": "view == aurelion.engineeringStudio.inventoryView",
           "group": "navigation"
         },
         {
@@ -267,6 +272,11 @@
         {
           "command": "aurelion.refreshPipelines",
           "when": "view == aurelion.engineeringStudio.pipelinesView",
+          "group": "navigation"
+        },
+        {
+          "command": "aurelion.refreshCartridges",
+          "when": "view == aurelion.engineeringStudio.cartridgesView",
           "group": "navigation"
         }
       ],

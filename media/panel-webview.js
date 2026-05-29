@@ -3,14 +3,113 @@
 (function () {
   const vscode = acquireVsCodeApi();
   const statusEl = document.getElementById('status');
+  const statusSpinnerEl = document.getElementById('status-spinner');
+  const statusTextEl = document.getElementById('status-text');
+
+  // The spinner is visible from the moment the JS module evaluates.
+  // We force a show + timestamp reset here so that:
+  //   - HTML default state ("visible") becomes the baseline regardless
+  //     of any retained-context residue (`retainContextWhenHidden: true`
+  //     keeps a panel's DOM around across reveals);
+  //   - the MIN_VISIBLE_MS floor is measured from "JS started running"
+  //     not from "module first loaded hours ago".
+  const MIN_VISIBLE_MS = 600;
+  let spinnerShownAt = 0;
+  let pendingHideTimer = null;
+
+  function showSpinner() {
+    if (pendingHideTimer !== null) {
+      clearTimeout(pendingHideTimer);
+      pendingHideTimer = null;
+    }
+    if (statusSpinnerEl) { statusSpinnerEl.classList.remove('is-hidden'); }
+    spinnerShownAt = Date.now();
+  }
+
+  function hideSpinnerNow() {
+    if (statusSpinnerEl) { statusSpinnerEl.classList.add('is-hidden'); }
+    pendingHideTimer = null;
+  }
+
+  function scheduleHideSpinner() {
+    // Even if the spinner is already hidden we still walk the timing
+    // path — the loading state may come from the HTML default before
+    // any `loading` message arrived, in which case spinnerShownAt is
+    // already accurate.
+    const elapsed = Date.now() - spinnerShownAt;
+    if (elapsed >= MIN_VISIBLE_MS) {
+      hideSpinnerNow();
+      return;
+    }
+    if (pendingHideTimer !== null) {
+      clearTimeout(pendingHideTimer);
+    }
+    pendingHideTimer = setTimeout(hideSpinnerNow, MIN_VISIBLE_MS - elapsed);
+  }
+
+  // Initial: force the spinner visible the instant this script runs.
+  // This makes the spinner appear even on warm-cache panels where the
+  // backplane fetch finishes before the controller's 'loading' message
+  // makes it across the postMessage boundary.
+  showSpinner();
+
+  // Single entry point for the status banner — text + spinner toggle.
+  // `kind`: 'loading' shows the spinner; 'error' / 'idle' / 'empty' hide it
+  // (subject to the MIN_VISIBLE_MS floor so the spinner is actually perceivable).
+  function setStatus(text, kind) {
+    if (statusTextEl) { statusTextEl.textContent = text; }
+    if (kind === 'loading') { showSpinner(); }
+    else                    { scheduleHideSpinner(); }
+    if (!statusTextEl) { statusEl.textContent = text; }
+  }
 
   // ── DAG state ────────────────────────────────────────────────────────────────
   let cy = null;
+  let selectedNode = null;
   const dagContainerEl = document.getElementById('dag-container');
   const dagGraphEl = document.getElementById('dag-graph');
+  const dagPopupEl = document.getElementById('dag-popup');
   const dagArgsTitleEl = document.getElementById('dag-args-title');
+  const dagArgsLabelEl = document.getElementById('dag-args-label');
   const dagArgsEl = document.getElementById('dag-args');
+  const dagResultLabelEl = document.getElementById('dag-result-label');
+  const dagResultEl = document.getElementById('dag-result');
   const dagEmptyEl = document.getElementById('dag-empty');
+  const dagTabsEl = document.getElementById('dag-tabs');
+  const dagSourceEl = document.getElementById('dag-source');
+  const dagRecenterEl = document.getElementById('dag-recenter');
+  // Fit-to-view button: snaps the graph back to the dagre-laid bbox,
+  // recovering from "zoomed into a single pixel" or "panned off-canvas".
+  // No-op if cytoscape hasn't been created for this panel yet.
+  if (dagRecenterEl) {
+    dagRecenterEl.addEventListener('click', function () {
+      if (cy) {
+        cy.fit(undefined, 24);
+      }
+    });
+  }
+  // Tab buttons wire up once at module load. setView is the single
+  // entry point that swaps which pane is visible — kept idempotent so
+  // it can be called from message handlers freely.
+  if (dagTabsEl) {
+    dagTabsEl.addEventListener('click', function (e) {
+      const btn = e.target.closest('.dag-tab');
+      if (!btn) { return; }
+      setDagView(btn.dataset.view);
+    });
+  }
+  function setDagView(view) {
+    if (view !== 'tree' && view !== 'text') { view = 'tree'; }
+    if (dagGraphEl)  { dagGraphEl.style.display  = view === 'tree' ? '' : 'none'; }
+    if (dagSourceEl) { dagSourceEl.style.display = view === 'text' ? 'block' : 'none'; }
+    if (dagTabsEl) {
+      const btns = dagTabsEl.querySelectorAll('.dag-tab');
+      for (let i = 0; i < btns.length; i++) {
+        if (btns[i].dataset.view === view) { btns[i].classList.add('is-active'); }
+        else                               { btns[i].classList.remove('is-active'); }
+      }
+    }
+  }
 
   // First-render animation flag — per panel (each webview IIFE is a separate instance)
   var hasRenderedOnce = false;
@@ -23,15 +122,21 @@
 
     if (!dag || !dag.elements || dag.elements.length === 0) {
       dagGraphEl.style.display = 'none';
-      if (dagArgsTitleEl) { dagArgsTitleEl.style.display = 'none'; }
+      if (dagArgsTitleEl)    { dagArgsTitleEl.style.display = 'none'; }
+      if (dagArgsLabelEl)    { dagArgsLabelEl.style.display = 'none'; }
       dagArgsEl.style.display = 'none';
+      if (dagResultLabelEl)  { dagResultLabelEl.style.display = 'none'; }
+      if (dagResultEl)       { dagResultEl.style.display = 'none'; }
       dagEmptyEl.style.display = 'block';
       return;
     }
 
     dagGraphEl.style.display = '';
-    if (dagArgsTitleEl) { dagArgsTitleEl.style.display = 'none'; }
+    if (dagArgsTitleEl)    { dagArgsTitleEl.style.display = 'none'; }
+    if (dagArgsLabelEl)    { dagArgsLabelEl.style.display = 'none'; }
     dagArgsEl.style.display = 'none';
+    if (dagResultLabelEl)  { dagResultLabelEl.style.display = 'none'; }
+    if (dagResultEl)       { dagResultEl.style.display = 'none'; }
     dagEmptyEl.style.display = 'none';
 
     // Warn on dangling requires (also forwarded to OutputChannel via postMessage)
@@ -49,18 +154,45 @@
       return v || fallback;
     }
     var fontFamily = cssVar('--vscode-font-family', 'sans-serif');
-    var nodeBg = cssVar('--vscode-editor-inactiveSelectionBackground', '#3a3d41');
-    var nodeBorder = cssVar('--vscode-focusBorder', '#007fd4');
-    var nodeText = cssVar('--vscode-foreground', '#cccccc');
+    // Default node look — hand-picked, NOT theme-derived: VS Code
+    // variables drift between themes and most dark themes tint the
+    // `inactiveSelection` background blue, which is the "ugly blue"
+    // complaint. Hardcoding a neutral graphite keeps the graph
+    // consistent everywhere.
+    //
+    //   nodeBg     — deep graphite; reads as a flat operator panel
+    //                (NOT the night-sky purple-blue of VS Code defaults)
+    //   nodeBorder — barely-there hairline so the node has an edge
+    //                without competing with the fill
+    //   nodeText   — cool off-white, picked for contrast on graphite
+    var nodeBg = '#23272d';
+    var nodeBorder = 'rgba(190,190,190,0.22)';
+    var nodeText = '#e6e6e6';
     var warnBorder = cssVar('--vscode-editorWarning-foreground', '#cca700');
     var errorBorder = cssVar('--vscode-errorForeground', '#f48771');
-    var edgeColor = cssVar('--vscode-descriptionForeground', '#9d9d9d');
+    var edgeColor = 'rgba(190,190,190,0.40)';
     var focusBorder = cssVar('--vscode-focusBorder', '#007fd4');
-    // Status-specific colors
-    var disabledFg = cssVar('--vscode-disabledForeground', '#888');
-    var ansiBlue = cssVar('--vscode-terminal-ansiBlue', '#3794ff');
-    var ansiGreen = cssVar('--vscode-terminal-ansiGreen', '#3fb950');
-    var descFg = cssVar('--vscode-descriptionForeground', '#9d9d9d');
+    // ── Tone palette ────────────────────────────────────────────────────────────
+    // Same RGBA buckets the steps-table status badges use, so the DAG
+    // and any tabular step view stay visually consistent. See the
+    // `.status-online / .status-offline / .status-warning / .status-neutral`
+    // CSS rules in panelHtml.ts.
+    // Node-label `color` sits OVER the node fill, so we use lighter
+    // shades of each hue than the steps-table badges do — the badge
+    // text reads on the page bg, the node text reads on its own tinted
+    // fill and needs more vertical contrast to stay legible.
+    var toneSuccessBg     = 'rgba(35,134,54,0.22)';
+    var toneSuccessBorder = 'rgba(63,185,80,0.55)';
+    var toneSuccessText   = '#a9efc5';
+    var toneDangerBg      = 'rgba(248,81,73,0.16)';
+    var toneDangerBorder  = 'rgba(248,81,73,0.55)';
+    var toneDangerText    = '#ffb5b5';
+    var toneWarnBg        = 'rgba(204,121,0,0.20)';
+    var toneWarnBorder    = 'rgba(204,121,0,0.55)';
+    var toneWarnText      = '#ffd49d';
+    var toneNeutralBg     = 'rgba(160,160,160,0.18)';
+    var toneNeutralBorder = 'rgba(160,160,160,0.45)';
+    var toneNeutralText   = '#e6e6e6';
 
     var shouldAnimate = !hasRenderedOnce;
 
@@ -71,20 +203,22 @@
         {
           selector: 'node',
           style: {
-            'shape': 'roundrectangle',
+            'shape': 'round-rectangle',
             'background-color': nodeBg,
             'border-color': nodeBorder,
-            'border-width': 2,
+            'border-width': 1.2,
             'color': nodeText,
             'label': 'data(label)',
             'text-wrap': 'wrap',
             'text-max-width': 200,
             'text-valign': 'center',
             'text-halign': 'center',
-            'padding': 12,
+            'padding': '14px',
             'width': 'label',
             'height': 'label',
-            'font-size': 13,
+            'font-size': 12.5,
+            'font-weight': 500,
+            'line-height': 1.35,
             'font-family': fontFamily,
           },
         },
@@ -99,44 +233,66 @@
         // ── Status selectors (override kind). NOTE: no spaces around `=` —
         // cytoscape's attribute selector parser rejects `[attr = "v"]` silently
         // and the rule never applies. Must be `[attr="v"]`.
+        // Each status maps to the same tone bucket as the steps-table badge.
         {
           selector: 'node[status="pending"]',
-          style: { 'border-color': disabledFg, 'opacity': 0.65 },
+          style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText, 'opacity': 0.75 },
         },
         {
           selector: 'node[status="running"]',
-          style: { 'border-color': ansiBlue, 'border-width': 3 },
+          style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText, 'border-width': 3 },
         },
         {
           selector: 'node[status="awaiting_event"]',
-          style: { 'border-color': warnBorder, 'border-width': 2, 'border-style': 'dashed' },
+          style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText, 'border-style': 'dashed' },
+        },
+        {
+          selector: 'node[status="cancelling"]',
+          style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText },
         },
         {
           selector: 'node[status="completed"]',
-          style: { 'border-color': ansiGreen, 'border-width': 2 },
+          style: { 'background-color': toneSuccessBg, 'border-color': toneSuccessBorder, 'color': toneSuccessText },
         },
         {
           selector: 'node[status="failed"], node[status="failed_timeout"]',
-          style: { 'border-color': errorBorder, 'border-width': 3 },
+          style: { 'background-color': toneDangerBg, 'border-color': toneDangerBorder, 'color': toneDangerText, 'border-width': 3 },
         },
         {
-          selector: 'node[status="aborted"], node[status="cancelled"]',
-          style: { 'border-color': descFg, 'border-style': 'dotted', 'border-width': 3, 'opacity': 0.7 },
+          selector: 'node[status="aborted"], node[status="cancelled"], node[status="superseded"], node[status="suppressed"], node[status="skipped"]',
+          style: { 'background-color': toneNeutralBg, 'border-color': toneNeutralBorder, 'color': toneNeutralText, 'opacity': 0.85 },
+        },
+        // "Did not run" — definition-only step that was never executed
+        // (e.g. downstream of an early cancel). Dashed outline + lower
+        // opacity tell the operator: this isn't a step that ran-and-stopped,
+        // it's a step the run never reached. Overrides the neutral fill.
+        {
+          selector: 'node[did_run="false"]',
+          style: { 'border-style': 'dashed', 'opacity': 0.5 },
         },
         // ── Hover class ───────────────────────────────────────────────────────
         {
           selector: 'node.hover',
-          style: { 'border-width': 3, 'border-color': focusBorder },
+          style: { 'border-width': 2, 'border-color': focusBorder },
+        },
+        // ── Selected class ────────────────────────────────────────────────────
+        // Persists after click until the user taps the background or
+        // selects a different node. Overrides hover so clicking +
+        // hovering reads cleanly.
+        {
+          selector: 'node.selected',
+          style: { 'border-width': 2.5, 'border-color': focusBorder },
         },
         {
           selector: 'edge',
           style: {
             'curve-style': 'bezier',
-            'target-arrow-shape': 'triangle-backcurve',
-            'arrow-scale': 1.2,
-            'width': 2,
+            'target-arrow-shape': 'triangle',
+            'arrow-scale': 1.1,
+            'width': 1.4,
             'line-color': edgeColor,
             'target-arrow-color': edgeColor,
+            'opacity': 0.85,
           },
         },
       ],
@@ -144,10 +300,10 @@
         name: 'dagre',
         rankDir: 'TB',
         ranker: 'tight-tree',
-        nodeSep: 40,
-        rankSep: 80,
+        nodeSep: 48,
+        rankSep: 72,
         fit: true,
-        padding: 20,
+        padding: 24,
         animate: shouldAnimate,
         animationDuration: shouldAnimate ? 200 : 0,
       },
@@ -175,29 +331,138 @@
     var argsByStep = dag.argsByStep || {};
     var isRunDag = dag.isRunDag || false;
 
+    function hideDagArgs() {
+      if (dagArgsTitleEl) {
+        dagArgsTitleEl.textContent = '';
+        dagArgsTitleEl.style.display = 'none';
+      }
+      if (dagArgsLabelEl)   { dagArgsLabelEl.style.display = 'none'; }
+      dagArgsEl.style.display = 'none';
+      dagArgsEl.textContent = '';
+      if (dagResultLabelEl) { dagResultLabelEl.style.display = 'none'; }
+      if (dagResultEl)      { dagResultEl.style.display = 'none'; dagResultEl.textContent = ''; }
+      if (dagPopupEl)       { dagPopupEl.style.display = 'none'; }
+      selectedNode = null;
+      cy.$('node.selected').removeClass('selected');
+    }
+
+    // Anchor the popup next to the node's rendered bounding box.
+    // Prefer the right side; flip to the left when it would clip;
+    // clamp vertically so it stays inside the graph card.
+    function positionPopup(node) {
+      if (!dagPopupEl || !node || node.removed()) { return; }
+      const bb = node.renderedBoundingBox();
+      const cw = dagGraphEl.clientWidth;
+      const ch = dagGraphEl.clientHeight;
+      const pad = 12;
+      // Force layout so offsetWidth/offsetHeight reflect the just-shown popup.
+      dagPopupEl.style.left = '0px';
+      dagPopupEl.style.top = '0px';
+      const pw = dagPopupEl.offsetWidth || 280;
+      const ph = dagPopupEl.offsetHeight || 160;
+      let left = bb.x2 + pad;
+      if (left + pw > cw - 8) {
+        left = bb.x1 - pw - pad;
+      }
+      if (left < 8) { left = 8; }
+      let top = bb.y1;
+      if (top + ph > ch - 8) { top = Math.max(8, ch - ph - 8); }
+      dagPopupEl.style.left = left + 'px';
+      dagPopupEl.style.top = top + 'px';
+    }
+
+    // Keep popup glued to the node during pan / zoom / viewport resize.
+    cy.on('pan zoom resize', function () {
+      if (selectedNode && dagPopupEl && dagPopupEl.style.display === 'block') {
+        positionPopup(selectedNode);
+      }
+    });
+
     cy.on('tap', 'node', function (evt) {
       var stepName = evt.target.data('name');
-      var stepId = (argsByStep[stepName] && argsByStep[stepName].step_id) || null;
+      var entry = argsByStep[stepName];
+      var stepId = (entry && entry.step_id) || null;
+      var didRun = evt.target.data('did_run');
 
-      // Set title immediately
+      // Single-select highlight.
+      cy.$('node.selected').removeClass('selected');
+      evt.target.addClass('selected');
+      selectedNode = evt.target;
+
       if (dagArgsTitleEl) {
-        dagArgsTitleEl.textContent = 'Args for: ' + stepName;
-        dagArgsTitleEl.style.display = '';
+        // Title block is structured HTML: a step name on top, optional
+        // started/finished meta lines, and an optional warning row for
+        // orphan steps. A divider sits between the title and args.
+        var parts = ['<div class="dag-popup-step">' + escapeHtml(stepName) + '</div>'];
+        if (isRunDag && didRun === 'true' && entry) {
+          if (entry.started_at) {
+            parts.push(
+              '<div class="dag-popup-meta">' +
+                '<span class="dag-popup-meta-label">Started</span>' +
+                '<span class="dag-popup-meta-value">' + escapeHtml(formatTsForPopup(entry.started_at)) + '</span>' +
+              '</div>'
+            );
+          }
+          if (entry.finished_at) {
+            parts.push(
+              '<div class="dag-popup-meta">' +
+                '<span class="dag-popup-meta-label">Finished</span>' +
+                '<span class="dag-popup-meta-value">' + escapeHtml(formatTsForPopup(entry.finished_at)) + '</span>' +
+              '</div>'
+            );
+          }
+        }
+        if (isRunDag && didRun === 'false') {
+          parts.push('<div class="dag-popup-warn">did not run — planned args (unresolved)</div>');
+        }
+        parts.push('<div class="dag-popup-divider"></div>');
+        dagArgsTitleEl.innerHTML = parts.join('');
+        dagArgsTitleEl.style.display = 'block';
+      }
+
+      // For a run DAG node that has resolved args/result already in
+      // entry (since pipelineRunDetailRenderer populates them from
+      // run.steps[]), render directly — no second round-trip.
+      // Definition-DAG nodes always render inline (entry carries
+      // static or sentinel data).
+      if (isRunDag && entry && (entry.args !== undefined || entry.result !== undefined)) {
+        showJsonBlock(dagArgsEl, dagArgsLabelEl, entry.args, 'Args');
+        showJsonBlock(dagResultEl, dagResultLabelEl, entry.result, 'Result');
+        if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
+        positionPopup(selectedNode);
+        return;
       }
 
       if (isRunDag && stepId !== null) {
-        // Run DAG with a real step_run record — lazy fetch full detail via host
+        // Fallback path — run had a step_run but the payload didn't
+        // carry args/result (older backplane / partial state).
         dagArgsEl.classList.remove('json-block');
         dagArgsEl.textContent = 'Loading...';
-        dagArgsEl.style.display = '';
+        dagArgsEl.style.display = 'block';
+        if (dagArgsLabelEl)   { dagArgsLabelEl.style.display = 'block'; dagArgsLabelEl.textContent = 'Args'; }
+        if (dagResultLabelEl) { dagResultLabelEl.style.display = 'none'; }
+        if (dagResultEl)      { dagResultEl.style.display = 'none'; }
+        if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
+        positionPopup(selectedNode);
         vscode.postMessage({ type: 'dagNodeClick', stepName: stepName, stepId: stepId });
       } else {
-        // Either a definition DAG (static args) or a run DAG orphan node
-        // (step never executed — show the sentinel which includes planned
-        // `definition_args` so the user sees what was scheduled).
-        renderDagArgsValue(argsByStep[stepName]);
-        dagArgsEl.style.display = '';
+        // Definition-DAG path (no run) — show YAML planned args only;
+        // there is no Result for a step that never executed.
+        renderDagArgsValue(entry);
+        dagArgsEl.style.display = 'block';
+        if (dagArgsLabelEl)   { dagArgsLabelEl.style.display = 'block'; dagArgsLabelEl.textContent = didRun === 'false' ? 'Planned args' : 'Args'; }
+        if (dagResultLabelEl) { dagResultLabelEl.style.display = 'none'; }
+        if (dagResultEl)      { dagResultEl.style.display = 'none'; }
+        if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
+        positionPopup(selectedNode);
         vscode.postMessage({ type: 'dagNodeClick', stepName: stepName, stepId: stepId });
+      }
+    });
+
+    // Click on empty graph area dismisses the popup.
+    cy.on('tap', function (evt) {
+      if (evt.target === cy) {
+        hideDagArgs();
       }
     });
   }
@@ -205,33 +470,110 @@
   const theadRow = document.querySelector('#thead tr');
   const tbodyEl = document.getElementById('rows');
   const extraSectionsEl = document.getElementById('extra-sections');
+  const preDagExtraEl = document.getElementById('pre-dag-extra');
   const filterBar = document.getElementById('filter-bar');
   const filterInputsEl = document.getElementById('filter-inputs');
   const tsFilter = document.getElementById('ts-filter');
   const tsFrom = document.getElementById('ts-from');
   const tsTo = document.getElementById('ts-to');
-  const saveBar = document.getElementById('save-bar');
   const saveBtn = document.getElementById('save-btn');
   const saveStatus = document.getElementById('save-status');
   const tabBarEl = document.getElementById('tab-bar');
+  const appHeaderEl = document.getElementById('app-header');
+  const appHeaderNameEl = document.getElementById('app-header-name');
+  const appHeaderCodeEl = document.getElementById('app-header-code');
+  const appHeaderToggleSlot = document.getElementById('app-header-toggle-slot');
+  const appHeaderUuidEl = document.getElementById('app-header-uuid');
+  const copyUuidBtn = document.getElementById('copy-uuid-btn');
+  const entityHeaderEl = document.getElementById('entity-header');
+  const entityHeaderTitleEl = document.getElementById('entity-header-title');
+  const entityHeaderFieldsEl = document.getElementById('entity-header-fields');
+  const panelToolbarEl = document.getElementById('panel-toolbar');
+  const clearFiltersBtnEl = document.getElementById('clear-filters-btn');
+  const refreshBtnEl = document.getElementById('refresh-btn');
+  const refreshBtnLabelEl = document.getElementById('refresh-btn-label');
+  if (clearFiltersBtnEl) {
+    clearFiltersBtnEl.addEventListener('click', function () {
+      activeFilters.forEach(function (f) { if (typeof f.reset === 'function') { f.reset(); } });
+      if (tsFrom) { tsFrom.value = ''; syncTsInputEmptiness(tsFrom); }
+      if (tsTo)   { tsTo.value   = ''; syncTsInputEmptiness(tsTo); }
+      applyFilters();
+    });
+  }
+  let refreshStartedAt = 0;
+  const REFRESH_MIN_SPIN_MS = 500;
+  function setRefreshState(isRefreshing) {
+    if (!refreshBtnEl) { return; }
+    refreshBtnEl.classList.toggle('is-refreshing', isRefreshing);
+    refreshBtnEl.disabled = isRefreshing;
+    if (refreshBtnLabelEl) {
+      refreshBtnLabelEl.textContent = isRefreshing ? 'Refreshing…' : 'Refresh';
+    }
+  }
+  if (refreshBtnEl) {
+    refreshBtnEl.addEventListener('click', function () {
+      if (refreshBtnEl.disabled) { return; }
+      refreshStartedAt = Date.now();
+      setRefreshState(true);
+      vscode.postMessage({ type: 'refresh' });
+    });
+  }
+  function finishRefreshAfterMin() {
+    if (!refreshBtnEl || !refreshBtnEl.classList.contains('is-refreshing')) { return; }
+    const elapsed = Date.now() - refreshStartedAt;
+    const remaining = Math.max(0, REFRESH_MIN_SPIN_MS - elapsed);
+    setTimeout(function () { setRefreshState(false); }, remaining);
+  }
+  const appBodyEl = document.getElementById('app-body');
+  const appBodyTagsSlot = document.getElementById('app-body-tags-slot');
+  const appBodyCreatedEl = document.getElementById('app-body-created');
+  const appBodyUpdatedEl = document.getElementById('app-body-updated');
   let activeAppId = undefined;
   let originalEditValues = {};
 
   // ── Edit support ────────────────────────────────────────────────────────────
 
+  function readEditValue(el) {
+    if (el && el.type === 'checkbox') {
+      return el.checked ? 'true' : 'false';
+    }
+    return el ? el.value : '';
+  }
+
+  // editScope: every container that can host an .edit-input or a
+  // .tags-editor. Picks up both the kv table and the application's
+  // custom header / body layout.
+  const editScopes = [tbodyEl, appHeaderEl, appBodyEl];
+
+  function eachEditScope(callback) {
+    editScopes.forEach(function (scope) {
+      if (scope) { callback(scope); }
+    });
+  }
+
   function checkEditDirty() {
-    const inputs = tbodyEl.querySelectorAll('.edit-input');
     let dirty = false;
-    inputs.forEach(function (el) {
-      if (originalEditValues[el.dataset.fieldId] !== el.value) { dirty = true; }
+    eachEditScope(function (scope) {
+      scope.querySelectorAll('.edit-input').forEach(function (el) {
+        if (originalEditValues[el.dataset.fieldId] !== readEditValue(el)) { dirty = true; }
+      });
+      scope.querySelectorAll('.tags-editor').forEach(function (ed) {
+        const current = readChipsFromEditor(ed).join(',');
+        if (originalEditValues[ed.dataset.fieldId] !== current) { dirty = true; }
+      });
     });
     saveBtn.disabled = !dirty;
   }
 
-  tbodyEl.addEventListener('input', function (e) {
+  function onEditEvent(e) {
     if (e.target && e.target.classList && e.target.classList.contains('edit-input')) {
       checkEditDirty();
     }
+  }
+  eachEditScope(function (scope) {
+    scope.addEventListener('input', onEditEvent);
+    scope.addEventListener('change', onEditEvent);
+    scope.addEventListener('chipschange', checkEditDirty);
   });
 
   // ── Unified filter state ─────────────────────────────────────────────────────
@@ -246,13 +588,17 @@
     Array.from(tbodyEl.querySelectorAll('tr')).forEach(function (tr) {
       let visible = true;
 
-      // Per-filter text matching (each filter has its own CI flag)
       activeFilters.forEach(function (f, i) {
         const raw = f.inputEl.value;
-        if (!raw) { return; }
-        const sensitive = f.ciRef();
-        const query = sensitive ? raw : raw.toLowerCase();
         const cellRaw = tr.dataset['filter' + i] || '';
+        if (f.kind === 'toggleNonEmpty') {
+          if (raw === 'mapped' && (!cellRaw || cellRaw === '—')) { visible = false; }
+          if (raw === 'unmapped' && cellRaw && cellRaw !== '—')  { visible = false; }
+          return;
+        }
+        if (!raw) { return; }
+        const sensitive = f.ciRef ? f.ciRef() : false;
+        const query = sensitive ? raw : raw.toLowerCase();
         const cellVal = sensitive ? cellRaw : cellRaw.toLowerCase();
         if (!cellVal.includes(query)) { visible = false; }
       });
@@ -268,8 +614,17 @@
     });
   }
 
-  // Build filter inputs from filters descriptor array
+  // Build filter inputs from filters descriptor array.
+  // Snapshot current input values + matchCase by label so a Refresh
+  // (or any re-render) doesn't wipe what the user has typed.
   function buildFilterInputs(filters) {
+    const prev = {};
+    activeFilters.forEach(function (f) {
+      const lbl = (f.inputEl && f.inputEl.dataset && f.inputEl.dataset.filterLabel) || '';
+      if (!lbl) { return; }
+      prev[lbl] = { value: f.inputEl.value || '', matchCase: !!(f.ciRef && f.ciRef()) };
+    });
+
     filterInputsEl.innerHTML = '';
     activeFilters = [];
 
@@ -282,13 +637,48 @@
       const row = document.createElement('div');
       row.style.cssText = 'display:flex; align-items:center; gap:6px;';
 
+      // toggleNonEmpty: 3-state select (All / Mapped / Unmapped) — used
+      // by columns where the value is either present or rendered as "—".
+      if (f.kind === 'toggleNonEmpty') {
+        const select = document.createElement('select');
+        select.dataset.filterLabel = f.label;
+        select.style.cssText = 'padding:4px 8px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); border:1px solid var(--vscode-input-border,#555); border-radius:3px; font-size:inherit;';
+        ['All', 'Mapped', 'Unmapped'].forEach(function (label, idx) {
+          const opt = document.createElement('option');
+          opt.value = idx === 0 ? '' : (idx === 1 ? 'mapped' : 'unmapped');
+          opt.textContent = label;
+          select.appendChild(opt);
+        });
+        const restored = prev[f.label];
+        if (restored && restored.value) {
+          select.value = restored.value;
+        }
+        select.addEventListener('change', applyFilters);
+        row.appendChild(select);
+        wrapper.appendChild(label);
+        wrapper.appendChild(row);
+        filterInputsEl.appendChild(wrapper);
+        activeFilters.push({
+          columnIndex: f.columnIndex,
+          inputEl: select,
+          kind: 'toggleNonEmpty',
+          reset: function () { select.value = ''; },
+        });
+        return;
+      }
+
       const input = document.createElement('input');
       input.type = 'text';
       input.placeholder = 'Filter by ' + f.label.toLowerCase() + '…';
       input.style.cssText = 'width:220px; padding:4px 8px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); border:1px solid var(--vscode-input-border,#555); border-radius:3px; font-size:inherit;';
+      input.dataset.filterLabel = f.label;
+      const restored = prev[f.label];
+      if (restored && restored.value) {
+        input.value = restored.value;
+      }
 
       // Aa = match case toggle — off by default (case insensitive)
-      let matchCase = false;
+      let matchCase = !!(restored && restored.matchCase);
       const ciBtn = document.createElement('button');
       ciBtn.textContent = 'Aa';
       ciBtn.title = 'Match case';
@@ -321,30 +711,201 @@
       wrapper.appendChild(label);
       wrapper.appendChild(row);
       filterInputsEl.appendChild(wrapper);
-      activeFilters.push({ columnIndex: f.columnIndex, inputEl: input, ciRef: function() { return matchCase; } });
+      activeFilters.push({
+        columnIndex: f.columnIndex,
+        inputEl: input,
+        ciRef: function () { return matchCase; },
+        reset: function () {
+          input.value = '';
+          if (matchCase) {
+            matchCase = false;
+            updateCiStyle();
+          }
+        },
+      });
     });
   }
 
-  if (tsFrom) { tsFrom.addEventListener('input', applyFilters); }
-  if (tsTo) { tsTo.addEventListener('input', applyFilters); }
+  function syncTsInputEmptiness(el) {
+    if (!el) { return; }
+    el.classList.toggle('is-empty', !el.value);
+  }
+  if (tsFrom) {
+    tsFrom.addEventListener('input', function () { syncTsInputEmptiness(tsFrom); applyFilters(); });
+    syncTsInputEmptiness(tsFrom);
+  }
+  if (tsTo) {
+    tsTo.addEventListener('input', function () { syncTsInputEmptiness(tsTo); applyFilters(); });
+    syncTsInputEmptiness(tsTo);
+  }
 
   // ── Save (application edit) ──────────────────────────────────────────────────
 
+  // ── Copy UUID ────────────────────────────────────────────────────────────────
+
+  if (copyUuidBtn) {
+    copyUuidBtn.addEventListener('click', function () {
+      const text = appHeaderUuidEl ? (appHeaderUuidEl.textContent || '').trim() : '';
+      if (!text) { return; }
+      copyToClipboard(text).then(function () {
+        copyUuidBtn.classList.add('copied');
+        setTimeout(function () { copyUuidBtn.classList.remove('copied'); }, 1200);
+      });
+    });
+  }
+
+  function copyToClipboard(text) {
+    // Modern path: the webview navigator.clipboard works in recent VS
+    // Code builds. Fall back to a postMessage so the extension can
+    // write through vscode.env.clipboard when the browser API refuses.
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).catch(function () {
+        vscode.postMessage({ type: 'copy-to-clipboard', text: text });
+      });
+    }
+    vscode.postMessage({ type: 'copy-to-clipboard', text: text });
+    return Promise.resolve();
+  }
+
   saveBtn.addEventListener('click', function () {
     if (!activeAppId) { return; }
-    const inputs = tbodyEl.querySelectorAll('.edit-input');
     const payload = {};
-    inputs.forEach(function (el) {
-      const fid = el.dataset.fieldId;
-      if (fid === 'kv-name') { payload.name = el.value.trim(); }
-      if (fid === 'kv-is_active') { payload.is_active = el.value === 'true'; }
-      if (fid === 'kv-required_tags') {
-        payload.required_connector_tags = el.value.split(',').map(function (t) { return t.trim(); }).filter(Boolean);
-      }
+    eachEditScope(function (scope) {
+      scope.querySelectorAll('.edit-input').forEach(function (el) {
+        const fid = el.dataset.fieldId;
+        if (fid === 'kv-name') { payload.name = el.value.trim(); }
+        if (fid === 'kv-is_active') { payload.is_active = readEditValue(el) === 'true'; }
+      });
+      scope.querySelectorAll('.tags-editor').forEach(function (ed) {
+        if (ed.dataset.fieldId === 'kv-required_tags') {
+          payload.required_connector_tags = readChipsFromEditor(ed);
+        }
+      });
     });
     saveStatus.textContent = 'Saving…';
     vscode.postMessage({ type: 'patch', appId: activeAppId, payload: payload });
   });
+
+  // ── Tag chips: read / display / editor ───────────────────────────────────────
+
+  function readChipsFromEditor(editor) {
+    return Array.from(editor.querySelectorAll('.chip')).map(function (chip) {
+      return chip.dataset.tag || '';
+    }).filter(Boolean);
+  }
+
+  function renderTagsDisplayHtml(tags) {
+    if (!tags || tags.length === 0) {
+      return '<span class="chips-empty">(none)</span>';
+    }
+    return '<span class="chips">' + tags.map(function (t) {
+      return '<span class="chip">' + escapeHtml(t) + '</span>';
+    }).join('') + '</span>';
+  }
+
+  function buildTagsEditor(rowId, initialTags) {
+    const editor = document.createElement('div');
+    editor.className = 'tags-editor';
+    editor.dataset.fieldId = rowId;
+    (initialTags || []).forEach(function (t) {
+      editor.appendChild(buildChip(t, true, editor));
+    });
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tags-editor-input';
+    input.placeholder = 'add tag — Enter to confirm';
+    editor.appendChild(input);
+
+    function addTag(value) {
+      const v = value.trim();
+      if (!v) { return false; }
+      const existing = readChipsFromEditor(editor);
+      if (existing.indexOf(v) !== -1) { return false; }
+      editor.insertBefore(buildChip(v, true, editor), input);
+      editor.dispatchEvent(new CustomEvent('chipschange', { bubbles: true }));
+      return true;
+    }
+
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        if (addTag(input.value)) {
+          input.value = '';
+        }
+        return;
+      }
+      if (e.key === 'Backspace' && input.value === '') {
+        const chips = editor.querySelectorAll('.chip');
+        if (chips.length > 0) {
+          chips[chips.length - 1].remove();
+          editor.dispatchEvent(new CustomEvent('chipschange', { bubbles: true }));
+        }
+      }
+    });
+    input.addEventListener('blur', function () {
+      if (input.value.trim() !== '') {
+        if (addTag(input.value)) {
+          input.value = '';
+        }
+      }
+    });
+    editor.addEventListener('click', function (e) {
+      if (e.target === editor) { input.focus(); }
+    });
+
+    return editor;
+  }
+
+  function buildToggle(rowId, initialChecked) {
+    const label = document.createElement('label');
+    label.className = 'toggle';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = 'edit-input toggle-input';
+    input.dataset.fieldId = rowId;
+    input.checked = !!initialChecked;
+    const track = document.createElement('span');
+    track.className = 'toggle-track';
+    const thumb = document.createElement('span');
+    thumb.className = 'toggle-thumb';
+    track.appendChild(thumb);
+    const text = document.createElement('span');
+    text.className = 'toggle-label';
+    function syncText() {
+      text.textContent = input.checked ? 'Active' : 'Inactive';
+      text.classList.toggle('is-on', input.checked);
+      text.classList.toggle('is-off', !input.checked);
+    }
+    syncText();
+    input.addEventListener('change', syncText);
+    label.appendChild(input);
+    label.appendChild(track);
+    label.appendChild(text);
+    return label;
+  }
+
+  function buildChip(tag, removable, host) {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.dataset.tag = tag;
+    chip.appendChild(document.createTextNode(tag));
+    if (removable) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'chip-x';
+      x.setAttribute('aria-label', 'Remove ' + tag);
+      x.textContent = '×';
+      x.addEventListener('click', function (e) {
+        e.stopPropagation();
+        chip.remove();
+        if (host) {
+          host.dispatchEvent(new CustomEvent('chipschange', { bubbles: true }));
+        }
+      });
+      chip.appendChild(x);
+    }
+    return chip;
+  }
 
   // ── HTML helpers ─────────────────────────────────────────────────────────────
 
@@ -354,6 +915,145 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  // ── YAML syntax highlighter ──────────────────────────────────────────────────
+  //
+  // Line-based, regex-driven. Handles the subset that actually shows up
+  // in our pipeline cartridges:
+  //   - comments (#-to-eol)
+  //   - document separator (---)
+  //   - list dashes
+  //   - keys (key:, "key":, 'key':)
+  //   - quoted strings (single + double)
+  //   - numbers, booleans, null, ~
+  //   - anchors / aliases (&foo, *foo)
+  //   - `${...}` template refs (extra colour so operators spot unresolved templates)
+  //
+  // No multiline-string block-scalar handling (|, >) — they would
+  // require a stateful tokenizer. They render as plain text, which is
+  // fine for read-only inspection.
+  function escapeForYaml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+  function spanWrap(cls, text) {
+    return '<span class="' + cls + '">' + escapeForYaml(text) + '</span>';
+  }
+  // Highlight a YAML *value* (everything after `key: `).
+  function highlightYamlValue(raw) {
+    // Comment-on-line — only if the # has whitespace or line-start
+    // before it (avoid eating # inside URLs/templates).
+    var commentMatch = /(^|\s)(#.*)$/.exec(raw);
+    var value = raw, comment = '';
+    if (commentMatch) {
+      value = raw.slice(0, commentMatch.index + commentMatch[1].length);
+      comment = commentMatch[2];
+    }
+    var v = value;
+    var html = '';
+    var trimmed = v.replace(/\s+$/, '');
+    var trailingWs = v.slice(trimmed.length);
+    var leading = '';
+    var leadMatch = /^(\s+)/.exec(v);
+    if (leadMatch) {
+      leading = leadMatch[1];
+      v = v.slice(leading.length);
+      trimmed = trimmed.slice(leading.length);
+    }
+    if (trimmed === '') {
+      html = escapeForYaml(value);
+    } else if (/^['"]/.test(trimmed)) {
+      // Quoted string — keep the whole quoted span as one token, then
+      // overlay ${...} highlighting inside it.
+      var quote = trimmed[0];
+      var endIdx = trimmed.length - 1;
+      // Walk to find the matching quote (respecting \" for double).
+      var matched = -1;
+      for (var i = 1; i <= endIdx; i++) {
+        if (quote === '"' && trimmed[i] === '\\') { i++; continue; }
+        if (trimmed[i] === quote) { matched = i; break; }
+      }
+      if (matched > 0) {
+        var inner = trimmed.slice(0, matched + 1);
+        var rest = trimmed.slice(matched + 1);
+        html = leading + '<span class="yaml-string">' + highlightTemplates(inner) + '</span>' + escapeForYaml(rest) + trailingWs;
+      } else {
+        html = leading + spanWrap('yaml-string', trimmed) + trailingWs;
+      }
+    } else if (/^(true|false)\b/i.test(trimmed)) {
+      var m = /^(true|false)/i.exec(trimmed);
+      html = leading + spanWrap('yaml-bool', m[1]) + escapeForYaml(trimmed.slice(m[1].length)) + trailingWs;
+    } else if (/^(null|~)\b/i.test(trimmed)) {
+      var n = /^(null|~)/i.exec(trimmed);
+      html = leading + spanWrap('yaml-null', n[1]) + escapeForYaml(trimmed.slice(n[1].length)) + trailingWs;
+    } else if (/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(trimmed)) {
+      html = leading + spanWrap('yaml-number', trimmed) + trailingWs;
+    } else if (/^[&*][A-Za-z0-9_-]+/.test(trimmed)) {
+      var a = /^[&*][A-Za-z0-9_-]+/.exec(trimmed);
+      html = leading + spanWrap('yaml-anchor', a[0]) + escapeForYaml(trimmed.slice(a[0].length)) + trailingWs;
+    } else {
+      // Bare scalar: highlight ${...} segments, escape the rest.
+      html = leading + highlightTemplates(trimmed) + trailingWs;
+    }
+    if (comment) { html += spanWrap('yaml-comment', comment); }
+    return html;
+  }
+  // Highlight ${...} inside an arbitrary chunk, escape the rest.
+  function highlightTemplates(s) {
+    var re = /(\$\{[^}]+\})/g;
+    var out = '';
+    var last = 0;
+    var m;
+    while ((m = re.exec(s)) !== null) {
+      out += escapeForYaml(s.slice(last, m.index));
+      out += spanWrap('yaml-tpl', m[1]);
+      last = m.index + m[1].length;
+    }
+    out += escapeForYaml(s.slice(last));
+    return out;
+  }
+  function highlightYaml(src) {
+    var lines = String(src).split('\n');
+    var out = [];
+    for (var li = 0; li < lines.length; li++) {
+      var line = lines[li];
+      // Whole-line comment.
+      if (/^\s*#/.test(line)) {
+        out.push(spanWrap('yaml-comment', line));
+        continue;
+      }
+      // Document separator.
+      if (/^---\s*$/.test(line)) {
+        out.push(spanWrap('yaml-doc-sep', line));
+        continue;
+      }
+      // Match optional indent, optional list-dash, then either `key:` or just a value.
+      var m = /^(\s*)(- )?(.*)$/.exec(line);
+      var indent = m[1] || '';
+      var dash = m[2] || '';
+      var rest = m[3] || '';
+      var lineHtml = escapeForYaml(indent);
+      if (dash) { lineHtml += spanWrap('yaml-list-dash', dash); }
+      // Try `key:` pattern. key is unquoted scalar (no spaces / colons) OR a quoted string.
+      var kvMatch = /^("(?:\\.|[^"\\])*"|'(?:[^'\\]|\\.)*'|[A-Za-z0-9_./-]+)\s*:(\s|$)/.exec(rest);
+      if (kvMatch) {
+        var key = kvMatch[1];
+        var afterColon = rest.slice(kvMatch[0].length);
+        var sep = kvMatch[0].slice(key.length); // includes ":" + whitespace
+        lineHtml += spanWrap('yaml-key', key) + escapeForYaml(sep);
+        if (afterColon.length > 0) {
+          lineHtml += highlightYamlValue(afterColon);
+        }
+      } else if (rest.length > 0) {
+        // Pure value line (e.g. inside a flow sequence or list item).
+        lineHtml += highlightYamlValue(rest);
+      }
+      out.push(lineHtml);
+    }
+    return out.join('\n');
   }
 
   // Syntax-highlight a pre-stringified JSON value. Input is a plain string;
@@ -377,6 +1077,47 @@
       if (match === 'null') { return '<span class="json-null">null</span>'; }
       return match;
     });
+  }
+
+  // `2026-05-29T20:24:47.957123Z` → `UTC 2026-05-29 20:24:47.957`.
+  // Used inside the DAG popup title — keeps millisecond precision so
+  // attempts in the same second order visually.
+  function formatTsForPopup(iso) {
+    if (iso === null || iso === undefined || iso === '') { return ''; }
+    var m = /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d+))?/.exec(iso);
+    if (m === null) { return iso; }
+    var ms = m[3] !== undefined ? '.' + (m[3] + '000').slice(0, 3) : '';
+    return 'UTC ' + m[1] + ' ' + m[2] + ms;
+  }
+
+  // Render a JSON-serializable value into a pre block + toggle its
+  // label. Hides both when the value is empty/undefined/null, so the
+  // popup stays tight when a step has args but no result yet (or vice
+  // versa).
+  function showJsonBlock(preEl, labelEl, value, labelText) {
+    if (!preEl) { return; }
+    var isEmpty = value === undefined || value === null
+      || (typeof value === 'object' && Object.keys(value).length === 0);
+    if (isEmpty) {
+      preEl.style.display = 'none';
+      preEl.textContent = '';
+      preEl.classList.remove('json-block');
+      if (labelEl) { labelEl.style.display = 'none'; }
+      return;
+    }
+    var raw;
+    try { raw = JSON.stringify(value, null, 2); }
+    catch (_e) {
+      preEl.classList.remove('json-block');
+      preEl.textContent = '<unserializable>';
+      preEl.style.display = 'block';
+      if (labelEl) { labelEl.textContent = labelText; labelEl.style.display = 'block'; }
+      return;
+    }
+    preEl.classList.add('json-block');
+    preEl.innerHTML = formatJsonColored(raw);
+    preEl.style.display = 'block';
+    if (labelEl) { labelEl.textContent = labelText; labelEl.style.display = 'block'; }
   }
 
   // Render a value (any JSON-serializable) into the dag args panel with coloring.
@@ -425,13 +1166,31 @@
         return '<span class="kv-key">' + escapeHtml(cell.value) + '</span>'
           + (cell.extra ? ': ' + escapeHtml(cell.extra) : '');
       case 'status': {
-        const positiveStatuses = ['online', 'active', 'connected', 'ok', 'success'];
-        const cls = positiveStatuses.includes(cell.value.toLowerCase()) ? 'status-online' : 'status-offline';
+        // Tone buckets — picked to match pipeline run / step statuses
+        // emitted by the backplane orchestrator alongside the legacy
+        // online/offline binary used by applications.
+        const v = cell.value.toLowerCase();
+        const positive = ['online', 'active', 'connected', 'ok', 'success', 'completed'];
+        const warning  = ['running', 'awaiting_event', 'cancelling', 'pending'];
+        const neutral  = ['cancelled', 'superseded', 'suppressed', 'skipped', 'idle'];
+        const danger   = ['failed', 'failed_timeout', 'offline', 'disconnected', 'error'];
+        let cls;
+        if (positive.includes(v))      { cls = 'status-online'; }
+        else if (neutral.includes(v))  { cls = 'status-neutral'; }
+        else if (warning.includes(v))  { cls = 'status-warning'; }
+        else if (danger.includes(v))   { cls = 'status-offline'; }
+        else                           { cls = 'status-offline'; }
         return '<span class="status-badge ' + cls + '">' + escapeHtml(cell.value) + '</span>';
       }
       case 'json': {
         if (!cell.value) { return ''; }
         return '<pre class="json-block">' + formatJsonColored(cell.value) + '</pre>';
+      }
+      case 'tags': {
+        const tags = Array.isArray(cell.values)
+          ? cell.values
+          : (cell.value ? String(cell.value).split(',').map(function (t) { return t.trim(); }).filter(Boolean) : []);
+        return renderTagsDisplayHtml(tags);
       }
       default:
         return escapeHtml(cell.value);
@@ -535,13 +1294,13 @@
     }
 
     if (msg.type === 'loading') {
-      statusEl.textContent = 'Loading…';
+      setStatus('Loading…', 'loading');
       tableEl.style.display = 'none';
       return;
     }
 
     if (msg.type === 'error') {
-      statusEl.textContent = 'Error: ' + msg.message;
+      setStatus('Error: ' + msg.message, 'error');
       tableEl.style.display = 'none';
       return;
     }
@@ -550,15 +1309,23 @@
     if (msg.type === 'dagNodeDetail') {
       if (dagArgsTitleEl) {
         dagArgsTitleEl.textContent = 'Args for: ' + (msg.stepName || '');
-        dagArgsTitleEl.style.display = '';
+        dagArgsTitleEl.style.display = 'block';
       }
       if (msg.error) {
         dagArgsEl.classList.remove('json-block');
         dagArgsEl.textContent = 'Error: ' + msg.error;
+        dagArgsEl.style.display = 'block';
+        if (dagArgsLabelEl)   { dagArgsLabelEl.style.display = 'none'; }
+        if (dagResultLabelEl) { dagResultLabelEl.style.display = 'none'; }
+        if (dagResultEl)      { dagResultEl.style.display = 'none'; }
       } else {
-        renderDagArgsValue(msg.detail);
+        // msg.detail mirrors the inline RunStepSummary shape — split it
+        // into the two blocks the same way the tap path does.
+        var d = msg.detail || {};
+        showJsonBlock(dagArgsEl, dagArgsLabelEl, d.args, 'Args');
+        showJsonBlock(dagResultEl, dagResultLabelEl, d.result, 'Result');
       }
-      dagArgsEl.style.display = '';
+      if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
       return;
     }
 
@@ -587,7 +1354,7 @@
       }
 
       // ── Rows ──
-      statusEl.textContent = '';
+      setStatus('', 'idle');
       tbodyEl.innerHTML = '';
       (msg.rows || []).forEach(function (row) {
         const tr = document.createElement('tr');
@@ -637,20 +1404,216 @@
       });
 
       tableEl.style.display = msg.rows && msg.rows.length > 0 ? '' : 'none';
-      if (!msg.rows || msg.rows.length === 0) {
-        statusEl.textContent = 'No items.';
+      // "No items." only makes sense when the panel has nothing else
+      // to show. App detail panels render a header + body + connectors
+      // section instead of the kv table, so we keep status quiet there.
+      if (panelToolbarEl) {
+        panelToolbarEl.style.display = msg.showRefresh ? 'flex' : 'none';
+      }
+      finishRefreshAfterMin();
+      const hasCustomContent = !!msg.appHeader || !!msg.appBody || !!msg.entityHeader || (msg.extraSections && msg.extraSections.length > 0);
+      if (!hasCustomContent && (!msg.rows || msg.rows.length === 0)) {
+        setStatus('No items.', 'empty');
+      } else {
+        setStatus('', 'idle');
       }
       applyFilters();
 
-      // ── Edit config ──
-      activeAppId = msg.editConfig ? msg.editConfig.appId : undefined;
-      saveBar.style.display = msg.editConfig ? 'flex' : 'none';
-      if (msg.editConfig) {
+      // ── App header (lifted out of the kv table) ──
+      originalEditValues = {};
+      if (msg.appHeader) {
+        appHeaderNameEl.value = msg.appHeader.name;
+        appHeaderCodeEl.textContent = msg.appHeader.code;
+        appHeaderUuidEl.textContent = msg.appHeader.appId || '';
+        appHeaderToggleSlot.innerHTML = '';
+        appHeaderToggleSlot.appendChild(buildToggle('kv-is_active', !!msg.appHeader.isActive));
+        appHeaderEl.style.display = 'flex';
+        originalEditValues['kv-name'] = msg.appHeader.name;
+        originalEditValues['kv-is_active'] = msg.appHeader.isActive ? 'true' : 'false';
+      } else if (appHeaderEl) {
+        appHeaderEl.style.display = 'none';
+        appHeaderNameEl.value = '';
+        appHeaderCodeEl.textContent = '';
+        appHeaderUuidEl.textContent = '';
+        appHeaderToggleSlot.innerHTML = '';
+      }
+
+      // ── Entity header (read-only, e.g. Person / Workload detail) ──
+      if (msg.entityHeader && entityHeaderEl) {
+        entityHeaderTitleEl.textContent = msg.entityHeader.title || '';
+        entityHeaderFieldsEl.innerHTML = '';
+        (msg.entityHeader.fields || []).forEach(function (f) {
+          const display = f.display || 'value';
+          const hasSubline = f.subline && typeof f.subline.value === 'string' && f.subline.value.length > 0;
+
+          const field = document.createElement('div');
+          field.className = 'entity-header-field' + (hasSubline ? ' has-subline' : '');
+
+          const label = document.createElement('div');
+          label.className = 'entity-header-field-label';
+          label.textContent = f.label || '';
+          field.appendChild(label);
+
+          if (display === 'badge') {
+            const row = document.createElement('div');
+            row.className = 'entity-header-field-value-row';
+            const badge = document.createElement('span');
+            badge.className = 'entity-header-field-badge';
+            if (f.tone) { badge.dataset.tone = f.tone; }
+            badge.textContent = f.value || '';
+            row.appendChild(badge);
+            field.appendChild(row);
+            entityHeaderFieldsEl.appendChild(field);
+            return;
+          }
+
+          if (display === 'toggle') {
+            // Hide the field's static label — the toggle label shows the state.
+            label.style.display = 'none';
+            const row = document.createElement('div');
+            row.className = 'entity-header-field-value-row';
+            const labelEl = document.createElement('label');
+            labelEl.className = 'toggle';
+            if (f.onTone)  { labelEl.dataset.toneOn  = f.onTone; }
+            if (f.offTone) { labelEl.dataset.toneOff = f.offTone; }
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.className = 'toggle-input';
+            input.checked = f.value === 'true';
+            const track = document.createElement('span');
+            track.className = 'toggle-track';
+            const thumb = document.createElement('span');
+            thumb.className = 'toggle-thumb';
+            track.appendChild(thumb);
+            const text = document.createElement('span');
+            text.className = 'toggle-label';
+            const onLabel  = f.onLabel  || 'On';
+            const offLabel = f.offLabel || 'Off';
+            const onTone   = f.onTone   || null;
+            const offTone  = f.offTone  || null;
+            function syncText() {
+              const isOn = input.checked;
+              text.textContent = isOn ? onLabel : offLabel;
+              text.classList.toggle('is-on', isOn);
+              text.classList.toggle('is-off', !isOn);
+              text.classList.remove('tone-danger', 'tone-muted');
+              const tone = isOn ? onTone : offTone;
+              if (tone) {
+                text.classList.add('tone-' + tone);
+              }
+            }
+            syncText();
+            input.addEventListener('change', function () {
+              syncText();
+              if (f.actionId) {
+                vscode.postMessage({
+                  type: 'entity-action',
+                  actionId: f.actionId,
+                  value: input.checked ? 'true' : 'false',
+                });
+              }
+            });
+            labelEl.appendChild(input);
+            labelEl.appendChild(track);
+            labelEl.appendChild(text);
+            row.appendChild(labelEl);
+            field.appendChild(row);
+            entityHeaderFieldsEl.appendChild(field);
+            return;
+          }
+
+          const valueRow = document.createElement('div');
+          valueRow.className = 'entity-header-field-value-row';
+
+          const value = document.createElement('span');
+          value.className = 'entity-header-field-value' + (hasSubline ? ' is-name' : '');
+          value.textContent = f.value || '';
+          valueRow.appendChild(value);
+
+          if (!hasSubline && f.copy !== false) {
+            const copyText = typeof f.copy === 'string' ? f.copy : (f.value || '');
+            valueRow.appendChild(buildCopyButton(copyText, 'Copy ' + (f.label || 'value')));
+          }
+          field.appendChild(valueRow);
+
+          if (hasSubline) {
+            const sublineRow = document.createElement('div');
+            sublineRow.className = 'entity-header-field-subline-row';
+            const sublineEl = document.createElement('span');
+            sublineEl.className = 'entity-header-field-subline';
+            sublineEl.textContent = f.subline.value;
+            sublineRow.appendChild(sublineEl);
+            if (f.copy !== false) {
+              sublineRow.appendChild(buildCopyButton(f.subline.value, 'Copy ' + (f.label || 'value') + ' ID'));
+            }
+            field.appendChild(sublineRow);
+          }
+
+          entityHeaderFieldsEl.appendChild(field);
+        });
+        entityHeaderEl.style.display = 'flex';
+      } else if (entityHeaderEl) {
+        entityHeaderEl.style.display = 'none';
+        entityHeaderTitleEl.textContent = '';
+        entityHeaderFieldsEl.innerHTML = '';
+      }
+
+      function buildCopyButton(text, ariaLabel) {
+        const btn = document.createElement('button');
+        btn.className = 'copy-btn';
+        btn.type = 'button';
+        btn.title = ariaLabel;
+        btn.setAttribute('aria-label', ariaLabel);
+        btn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.3" /><path d="M3 11 L3 3 Q3 2 4 2 L11 2" /></svg>';
+        btn.addEventListener('click', function () {
+          const t = (text || '').trim();
+          if (!t) { return; }
+          copyToClipboard(t).then(function () {
+            btn.classList.add('copied');
+            setTimeout(function () { btn.classList.remove('copied'); }, 1200);
+          });
+        });
+        return btn;
+      }
+
+      // ── App body (tags + dates) ──
+      if (msg.appBody) {
+        appBodyTagsSlot.innerHTML = '';
+        const tagRowId = msg.appBody.tags.rowId;
+        const seedTags = Array.isArray(msg.appBody.tags.values) ? msg.appBody.tags.values : [];
+        appBodyTagsSlot.appendChild(buildTagsEditor(tagRowId, seedTags));
+        appBodyCreatedEl.textContent = msg.appBody.dates.createdAt || '';
+        appBodyUpdatedEl.textContent = msg.appBody.dates.updatedAt || '';
+        appBodyEl.style.display = 'flex';
+        originalEditValues[tagRowId] = seedTags.join(',');
+      } else if (appBodyEl) {
+        appBodyEl.style.display = 'none';
+        appBodyTagsSlot.innerHTML = '';
+        appBodyCreatedEl.textContent = '';
+        appBodyUpdatedEl.textContent = '';
+      }
+
+      // ── Edit config (legacy kv-table inputs for non-application panels) ──
+      activeAppId = msg.editConfig ? msg.editConfig.appId : (msg.appHeader ? msg.appHeader.appId : undefined);
+      const hasEditableUi = !!msg.editConfig || !!msg.appHeader || !!msg.appBody;
+      if (hasEditableUi) {
         saveStatus.textContent = wasSaving ? 'Saved' : '';
         if (wasSaving) { setTimeout(function () { saveStatus.textContent = ''; }, 2000); }
-        originalEditValues = {};
-        msg.editConfig.fields.forEach(function (f) {
-          originalEditValues[f.rowId] = f.currentValue;
+        saveBtn.disabled = true;
+      }
+      if (msg.editConfig) {
+        (msg.editConfig.fields || []).forEach(function (f) {
+          // Header / body inputs were already seeded above — skip the
+          // ones whose rowId we've handled in the custom layout.
+          if (originalEditValues[f.rowId] !== undefined) { return; }
+          if (f.inputKind === 'tags') {
+            const seedForDirty = Array.isArray(f.currentValues)
+              ? f.currentValues
+              : (f.currentValue ? String(f.currentValue).split(',').map(function (t) { return t.trim(); }).filter(Boolean) : []);
+            originalEditValues[f.rowId] = seedForDirty.join(',');
+          } else {
+            originalEditValues[f.rowId] = f.currentValue;
+          }
           const tr = tbodyEl.querySelector('tr[data-id="' + f.rowId + '"]');
           if (!tr) { return; }
           const tds = tr.querySelectorAll('td');
@@ -659,15 +1622,16 @@
           if (f.inputKind === 'text') {
             td.innerHTML = '<input class="edit-input" data-field-id="' + f.rowId + '" type="text" value="' + escapeHtml(f.currentValue) + '" />';
           } else if (f.inputKind === 'boolean') {
-            td.innerHTML = '<select class="edit-input" data-field-id="' + f.rowId + '">'
-              + '<option value="true"' + (f.currentValue === 'true' ? ' selected' : '') + '>true</option>'
-              + '<option value="false"' + (f.currentValue === 'false' ? ' selected' : '') + '>false</option>'
-              + '</select>';
+            td.innerHTML = '';
+            td.appendChild(buildToggle(f.rowId, f.currentValue === 'true'));
           } else if (f.inputKind === 'tags') {
-            td.innerHTML = '<input class="edit-input" data-field-id="' + f.rowId + '" type="text" value="' + escapeHtml(f.currentValue) + '" placeholder="tag1, tag2, …" />';
+            const seedTags = Array.isArray(f.currentValues)
+              ? f.currentValues
+              : (f.currentValue ? String(f.currentValue).split(',').map(function (t) { return t.trim(); }).filter(Boolean) : []);
+            td.innerHTML = '';
+            td.appendChild(buildTagsEditor(f.rowId, seedTags));
           }
         });
-        saveBtn.disabled = true;
       }
 
       // ── DAG ──
@@ -681,25 +1645,78 @@
         dagContainerEl.style.display = 'none';
       }
 
+      // ── Source pane (Tree | Text tabs) ──
+      // When the payload carries sourceCode (currently only the pipeline
+      // definition panel does), populate the Text view and show the tab
+      // bar. Otherwise hide both — Tree stays default.
+      if (typeof msg.sourceCode === 'string' && msg.sourceCode.length > 0 && dagSourceEl) {
+        if ((msg.sourceLanguage || '') === 'yaml') {
+          dagSourceEl.innerHTML = highlightYaml(msg.sourceCode);
+        } else {
+          dagSourceEl.textContent = msg.sourceCode;
+        }
+        if (dagTabsEl) { dagTabsEl.style.display = 'flex'; }
+        setDagView('tree');
+      } else {
+        if (dagTabsEl)   { dagTabsEl.style.display = 'none'; }
+        if (dagSourceEl) { dagSourceEl.style.display = 'none'; dagSourceEl.innerHTML = ''; }
+      }
+
       // ── Extra sections ──
+      // Sections with meta.placement === 'aboveDag' render in the
+      // pre-DAG slot (e.g. entrypoint args, shown over the graph).
+      // Everything else falls below the DAG, in document order.
       extraSectionsEl.innerHTML = '';
+      preDagExtraEl.innerHTML = '';
       (msg.extraSections || []).forEach(function (section) {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'extra-section';
-        const titleEl = document.createElement('div');
-        titleEl.className = 'extra-section-title';
-        titleEl.textContent = section.title || '';
+        const sectionMeta = section.meta || {};
+        const isCollapsible = sectionMeta.collapsible === '1';
+        // When collapsible we use <details>/<summary> so the user
+        // can fold the section; otherwise a plain <div> with a title.
+        const wrapper = document.createElement(isCollapsible ? 'details' : 'div');
+        wrapper.className = isCollapsible ? 'extra-section extra-section-collapsible' : 'extra-section';
+        if (isCollapsible && sectionMeta.collapsedByDefault !== '1') {
+          wrapper.open = true;
+        }
+        const titleEl = document.createElement(isCollapsible ? 'summary' : 'div');
+        titleEl.className = isCollapsible ? 'extra-section-summary' : 'extra-section-title';
+        const titleText = document.createElement('span');
+        titleText.className = 'extra-section-title-text';
+        titleText.textContent = section.title || '';
+        titleEl.appendChild(titleText);
+        // Optional readonly chips next to the title (e.g. worker tags).
+        if (sectionMeta.chipsJson) {
+          let chips = [];
+          try { chips = JSON.parse(sectionMeta.chipsJson); } catch (_e) { chips = []; }
+          if (Array.isArray(chips) && chips.length > 0) {
+            const chipsWrap = document.createElement('span');
+            chipsWrap.className = 'extra-section-chips';
+            chips.forEach(function (text) {
+              const chip = document.createElement('span');
+              chip.className = 'extra-section-chip';
+              chip.textContent = String(text);
+              chipsWrap.appendChild(chip);
+            });
+            titleEl.appendChild(chipsWrap);
+          }
+        }
         wrapper.appendChild(titleEl);
         const table = document.createElement('table');
-        const thead = document.createElement('thead');
-        const theadTr = document.createElement('tr');
-        (section.columns || []).forEach(function (col) {
-          const th = document.createElement('th');
-          th.textContent = col;
-          theadTr.appendChild(th);
-        });
-        thead.appendChild(theadTr);
-        table.appendChild(thead);
+        const sectionColumns = section.columns || [];
+        // Only render thead when there's at least one non-empty column.
+        // A section with title-only headering (e.g. Entrypoint args)
+        // passes columns: [] to suppress the duplicate header row.
+        if (sectionColumns.some(function (c) { return c && c.length > 0; })) {
+          const thead = document.createElement('thead');
+          const theadTr = document.createElement('tr');
+          sectionColumns.forEach(function (col) {
+            const th = document.createElement('th');
+            th.textContent = col;
+            theadTr.appendChild(th);
+          });
+          thead.appendChild(theadTr);
+          table.appendChild(thead);
+        }
         const tbody = document.createElement('tbody');
         const sectionClickable = section.meta && section.meta.clickable === '1';
         const sectionRoutingKey = (section.meta && section.meta.routingKey) || '';
@@ -710,6 +1727,9 @@
             tr.dataset.clickable = '1';
             tr.dataset.routingKey = sectionRoutingKey;
           }
+          if (row.meta && row.meta.tone) {
+            tr.dataset.tone = row.meta.tone;
+          }
           (row.cells || []).forEach(function (cell) {
             const td = document.createElement('td');
             td.innerHTML = encodeCell(cell);
@@ -719,7 +1739,37 @@
         });
         table.appendChild(tbody);
         wrapper.appendChild(table);
-        extraSectionsEl.appendChild(wrapper);
+        // Pagination strip — Prev / page label / Next, posts pageChange
+        // with the section's routingKey + a {-1|+1} delta.
+        if (section.meta && typeof section.meta.page === 'number') {
+          const nav = document.createElement('div');
+          nav.className = 'extra-section-pagination';
+          const prevBtn = document.createElement('button');
+          prevBtn.type = 'button';
+          prevBtn.textContent = '‹ Newer';
+          prevBtn.disabled = section.meta.page <= 0;
+          prevBtn.addEventListener('click', function () {
+            vscode.postMessage({ type: 'pageChange', section: sectionRoutingKey, delta: -1 });
+          });
+          const label = document.createElement('span');
+          label.className = 'extra-section-pagination-label';
+          label.textContent = 'Page ' + (section.meta.page + 1);
+          const nextBtn = document.createElement('button');
+          nextBtn.type = 'button';
+          nextBtn.textContent = 'Older ›';
+          nextBtn.disabled = !section.meta.hasMore;
+          nextBtn.addEventListener('click', function () {
+            vscode.postMessage({ type: 'pageChange', section: sectionRoutingKey, delta: 1 });
+          });
+          nav.appendChild(prevBtn);
+          nav.appendChild(label);
+          nav.appendChild(nextBtn);
+          wrapper.appendChild(nav);
+        }
+        const target = (section.meta && section.meta.placement === 'aboveDag')
+          ? preDagExtraEl
+          : extraSectionsEl;
+        target.appendChild(wrapper);
       });
     }
   });

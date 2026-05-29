@@ -6,6 +6,8 @@ import type {
   PipelineRunStatus,
   PipelineRunSummaryFromApi,
   PipelineRunDetailFromApi,
+  PipelineRunDetailEnvelopeFromApi,
+  PipelineRunsEnvelopeFromApi,
   StepRunDetailFromApi,
   CancelPipelineRunResponseFromApi,
   RetryPipelineRunResponseFromApi,
@@ -29,10 +31,11 @@ import type {
   CustomerFromApi,
   CustomerPatchPayload,
   CustomerPlanTier,
-  EmployeeListResponse,
+  EmploymentFromApi,
   EmployeeRecordFromApi,
   LogBufferEvent,
-  NHIFromApi,
+  OrgUnitFromApi,
+  WorkloadFromApi,
   OwnershipAssignmentCreatePayload,
   OwnershipAssignmentFromApi,
   OwnershipKind,
@@ -49,9 +52,7 @@ import type {
   SubjectAttributeFromApi,
   SubjectCreatePayload,
   SubjectFromApi,
-  SubjectKind,
   SubjectPatchPayload,
-  SubjectStatus,
   ThreatFactFromApi,
   ThreatFactUpsertPayload,
   CapabilityFromApi,
@@ -77,8 +78,14 @@ import type {
   DeltaItemsResponseFromApi,
   PlanItemsResponseFromApi,
   AccessStateDiffCount,
+  CartridgeListItemFromApi,
+  CartridgeDetailFromApi,
+  CartridgeFileItemFromApi,
+  WorkerSummaryFromApi,
+  WorkerListResponseFromApi,
 } from "./types";
 import { parseSseStream } from "./sseParser";
+import { backplaneReachability } from "./reachability";
 import type { SseParserOptions } from "./sseParser";
 
 export function getApiBaseUrl(): string {
@@ -89,10 +96,57 @@ export function getApiBaseUrl(): string {
   return raw.replace(/\/$/, "");
 }
 
+/**
+ * Thrown by safeFetch when the network layer cannot reach the
+ * backplane at all — connection refused, DNS failure, request
+ * aborted, TLS handshake error, etc.
+ *
+ * HTTP responses with 4xx/5xx are NOT this error — those land in the
+ * caller as a plain `Error` thrown from the response-parsing branch
+ * (e.g. `Applications request failed (404): ...`). Consumers that
+ * surface a global "Kernel unreachable" badge MUST check the type
+ * before raising the badge — otherwise a single missing route would
+ * mislabel the whole backplane as down.
+ */
+export class BackplaneUnreachableError extends Error {
+  override readonly cause: unknown;
+  constructor(cause: unknown) {
+    super("Backplane unreachable");
+    this.name = "BackplaneUnreachableError";
+    this.cause = cause;
+  }
+}
+
+/**
+ * Wrapper around the global `fetch` that converts native fetch
+ * failures (the only thing it raises by spec — `TypeError`) into a
+ * typed `BackplaneUnreachableError`. Successful responses with any
+ * status code pass through unchanged so the per-fetcher 4xx/5xx
+ * handling keeps working.
+ */
+async function safeFetch(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    const res = await globalThis.fetch(input, init);
+    // Any HTTP response (200 or 500) proves the backplane port is
+    // reachable. Only the TCP-level catch below marks it down.
+    backplaneReachability.markReachable();
+    return res;
+  } catch (cause) {
+    // AbortError is an explicit caller-driven cancellation
+    // (AbortController.abort()) — not a network failure. Re-throw
+    // unchanged so the caller can distinguish.
+    if (cause instanceof Error && cause.name === "AbortError") {
+      throw cause;
+    }
+    backplaneReachability.markUnreachable();
+    throw new BackplaneUnreachableError(cause);
+  }
+}
+
 
 export async function fetchApplications(): Promise<ApplicationFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/applications`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -107,7 +161,7 @@ export async function updateApplication(
   payload: ApplicationPatchPayload,
 ): Promise<ApplicationFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/applications/${id}`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -128,7 +182,7 @@ export async function fetchMatchingConnectorInstances(
   const onlineOnly = options?.onlineOnly ?? true;
   const qs = onlineOnly === false ? "?online_only=false" : "";
   const url = `${getApiBaseUrl()}/api/v0/applications/${applicationId}/matching-connector-instances${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -158,7 +212,7 @@ export async function fetchLogBufferEvents(
     search.set("from_ts", params.fromTs);
   }
   const url = `${getApiBaseUrl()}/api/v0/log-buffer?${search.toString()}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -176,30 +230,30 @@ export async function fetchLogBufferEvents(
 
 export async function fetchCustomers(params?: {
   plan_tier?: CustomerPlanTier;
-  is_locked?: boolean;
+  limit?: number;
+  offset?: number;
 }): Promise<CustomerFromApi[]> {
   const search = new URLSearchParams();
   if (params?.plan_tier !== undefined) {
     search.set("plan_tier", params.plan_tier);
   }
-  if (params?.is_locked !== undefined) {
-    search.set("is_locked", String(params.is_locked));
-  }
-  const qs = search.toString() ? `?${search.toString()}` : "";
-  const url = `${getApiBaseUrl()}/api/v0/customers${qs}`;
-  const res = await fetch(url);
+  search.set("limit", String(params?.limit ?? 1000));
+  search.set("offset", String(params?.offset ?? 0));
+  const url = `${getApiBaseUrl()}/api/v0/customers?${search.toString()}`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
       `Customers request failed (${res.status}): ${text || res.statusText}`,
     );
   }
-  return res.json() as Promise<CustomerFromApi[]>;
+  const data = (await res.json()) as { items: CustomerFromApi[] };
+  return data.items;
 }
 
 export async function fetchCustomer(id: string): Promise<CustomerFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/customers/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -213,7 +267,7 @@ export async function createCustomer(
   payload: CustomerCreatePayload,
 ): Promise<CustomerFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/customers`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -232,7 +286,7 @@ export async function updateCustomer(
   payload: CustomerPatchPayload,
 ): Promise<CustomerFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/customers/${id}`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -250,7 +304,7 @@ export async function fetchCustomerAttributes(
   id: string,
 ): Promise<CustomerAttributeFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/customers/${id}/attributes`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -265,7 +319,7 @@ export async function addCustomerAttribute(
   payload: CustomerAttributeCreatePayload,
 ): Promise<CustomerAttributeFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/customers/${id}/attributes`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -284,7 +338,7 @@ export async function removeCustomerAttribute(
   key: string,
 ): Promise<void> {
   const url = `${getApiBaseUrl()}/api/v0/customers/${id}/attributes/${encodeURIComponent(key)}`;
-  const res = await fetch(url, { method: "DELETE" });
+  const res = await safeFetch(url, { method: "DELETE" });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -293,29 +347,69 @@ export async function removeCustomerAttribute(
   }
 }
 
-// ─── Subject client methods ──────────────────────────────────────────────────
+// ─── Principal client methods ────────────────────────────────────────────────
 
-export async function fetchSubjects(params?: {
-  kind?: SubjectKind;
-  status?: SubjectStatus;
+export async function fetchPrincipal(id: string): Promise<import("./types").PrincipalFromApi> {
+  const url = `${getApiBaseUrl()}/api/v0/principals/${id}`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Principal request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  return res.json() as Promise<import("./types").PrincipalFromApi>;
+}
+
+export async function lockPrincipal(id: string): Promise<void> {
+  const url = `${getApiBaseUrl()}/api/v0/principals/${id}/lock`;
+  const res = await safeFetch(url, { method: "POST" });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Lock principal request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+}
+
+export async function unlockPrincipal(id: string): Promise<void> {
+  const url = `${getApiBaseUrl()}/api/v0/principals/${id}/unlock`;
+  const res = await safeFetch(url, { method: "POST" });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Unlock principal request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+}
+
+export async function fetchPrincipalAttributes(
+  id: string,
+): Promise<import("./types").PrincipalAttributeFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/principals/${id}/attributes`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Principal attributes request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  return res.json() as Promise<import("./types").PrincipalAttributeFromApi[]>;
+}
+
+export async function fetchPrincipals(params?: {
   limit?: number;
   offset?: number;
 }): Promise<SubjectFromApi[]> {
   const search = new URLSearchParams();
-  if (params?.kind !== undefined) {
-    search.set("kind", params.kind);
-  }
-  if (params?.status !== undefined) {
-    search.set("status", params.status);
-  }
   search.set("limit", String(params?.limit ?? 1000));
   search.set("offset", String(params?.offset ?? 0));
-  const url = `${getApiBaseUrl()}/api/v0/subjects?${search.toString()}`;
-  const res = await fetch(url);
+  const url = `${getApiBaseUrl()}/api/v0/principals?${search.toString()}`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
-      `Subjects request failed (${res.status}): ${text || res.statusText}`,
+      `Principals request failed (${res.status}): ${text || res.statusText}`,
     );
   }
   const data = (await res.json()) as { items: SubjectFromApi[] };
@@ -324,7 +418,7 @@ export async function fetchSubjects(params?: {
 
 export async function fetchSubject(id: string): Promise<SubjectFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/subjects/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -338,7 +432,7 @@ export async function createSubject(
   payload: SubjectCreatePayload,
 ): Promise<SubjectFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/subjects`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -357,7 +451,7 @@ export async function updateSubject(
   payload: SubjectPatchPayload,
 ): Promise<SubjectFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/subjects/${id}`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -375,7 +469,7 @@ export async function fetchSubjectAttributes(
   id: string,
 ): Promise<SubjectAttributeFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/subjects/${id}/attributes`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -390,7 +484,7 @@ export async function addSubjectAttribute(
   payload: SubjectAttributeCreatePayload,
 ): Promise<SubjectAttributeFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/subjects/${id}/attributes`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -409,7 +503,7 @@ export async function removeSubjectAttribute(
   key: string,
 ): Promise<void> {
   const url = `${getApiBaseUrl()}/api/v0/subjects/${id}/attributes/${encodeURIComponent(key)}`;
-  const res = await fetch(url, { method: "DELETE" });
+  const res = await safeFetch(url, { method: "DELETE" });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -437,7 +531,7 @@ export async function fetchAccounts(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/accounts${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -449,7 +543,7 @@ export async function fetchAccounts(params?: {
 
 export async function fetchAccount(id: string): Promise<AccountFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/accounts/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -464,7 +558,7 @@ export async function updateAccount(
   payload: AccountPatchPayload,
 ): Promise<AccountFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/accounts/${id}`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -505,7 +599,7 @@ export async function fetchResources(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/resources${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -517,7 +611,7 @@ export async function fetchResources(params?: {
 
 export async function fetchResource(id: string): Promise<ResourceFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/resources/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -531,7 +625,7 @@ export async function createResource(
   payload: ResourceCreatePayload,
 ): Promise<ResourceFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/resources`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -550,7 +644,7 @@ export async function updateResource(
   payload: ResourcePatchPayload,
 ): Promise<ResourceFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/resources/${id}`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -568,7 +662,7 @@ export async function fetchResourceAttributes(
   id: string,
 ): Promise<ResourceAttributeFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/resources/${id}/attributes`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -583,7 +677,7 @@ export async function addResourceAttribute(
   payload: ResourceAttributeCreatePayload,
 ): Promise<ResourceAttributeFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/resources/${id}/attributes`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -602,7 +696,7 @@ export async function removeResourceAttribute(
   key: string,
 ): Promise<void> {
   const url = `${getApiBaseUrl()}/api/v0/resources/${id}/attributes/${encodeURIComponent(key)}`;
-  const res = await fetch(url, { method: "DELETE" });
+  const res = await safeFetch(url, { method: "DELETE" });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -634,7 +728,7 @@ export async function fetchAccessArtifacts(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/access-artifacts${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -648,7 +742,7 @@ export async function fetchAccessArtifact(
   id: string,
 ): Promise<AccessArtifactFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/access-artifacts/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -697,7 +791,7 @@ export async function fetchAccessFacts(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/access-facts${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -709,7 +803,7 @@ export async function fetchAccessFacts(params?: {
 
 export async function fetchAccessFact(id: string): Promise<AccessFactFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/access-facts/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -750,7 +844,7 @@ export async function fetchArtifactBindings(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/artifact-bindings${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -764,7 +858,7 @@ export async function fetchArtifactBinding(
   id: string,
 ): Promise<ArtifactBindingFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/artifact-bindings/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -797,7 +891,7 @@ export async function fetchInitiatives(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/initiatives${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -809,7 +903,7 @@ export async function fetchInitiatives(params?: {
 
 export async function fetchInitiative(id: string): Promise<InitiativeFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/initiatives/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -823,7 +917,7 @@ export async function createInitiative(
   payload: InitiativeCreatePayload,
 ): Promise<InitiativeFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/initiatives`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -842,7 +936,7 @@ export async function updateInitiative(
   payload: InitiativePatchPayload,
 ): Promise<InitiativeFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/initiatives/${id}`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -887,7 +981,7 @@ export async function fetchOwnershipAssignments(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/ownership-assignments${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -901,7 +995,7 @@ export async function fetchOwnershipAssignment(
   id: string,
 ): Promise<OwnershipAssignmentFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/ownership-assignments/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -915,7 +1009,7 @@ export async function createOwnershipAssignment(
   payload: OwnershipAssignmentCreatePayload,
 ): Promise<OwnershipAssignmentFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/ownership-assignments`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -931,7 +1025,7 @@ export async function createOwnershipAssignment(
 
 export async function deleteOwnershipAssignment(id: string): Promise<void> {
   const url = `${getApiBaseUrl()}/api/v0/ownership-assignments/${id}`;
-  const res = await fetch(url, { method: "DELETE" });
+  const res = await safeFetch(url, { method: "DELETE" });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -971,7 +1065,7 @@ export async function fetchAccessUsageFacts(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/access-usage-facts${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -985,7 +1079,7 @@ export async function fetchAccessUsageFact(
   id: string,
 ): Promise<AccessUsageFactFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/access-usage-facts/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -999,7 +1093,7 @@ export async function createAccessUsageFact(
   payload: AccessUsageFactCreatePayload,
 ): Promise<AccessUsageFactFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/access-usage-facts`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -1040,7 +1134,7 @@ export async function fetchThreatFacts(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/threat-facts${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1052,7 +1146,7 @@ export async function fetchThreatFacts(params?: {
 
 export async function fetchThreatFact(id: string): Promise<ThreatFactFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/threat-facts/${id}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1067,7 +1161,7 @@ export async function upsertThreatFact(
   payload: ThreatFactUpsertPayload,
 ): Promise<ThreatFactFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/threat-facts/${subjectId}`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -1089,7 +1183,7 @@ export async function fetchPlatformEvents(
   const search = new URLSearchParams();
   search.set("limit", String(limit ?? 50));
   const url = `${getApiBaseUrl()}/api/v0/platform/events?${search.toString()}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1110,7 +1204,7 @@ export async function fetchPersons(params: {
   offset: number;
 }): Promise<PersonListResponse> {
   const url = `${getApiBaseUrl()}/api/v0/persons?limit=${params.limit}&offset=${params.offset}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1124,7 +1218,7 @@ export async function fetchPersonAttributes(
   id: string,
 ): Promise<import("./types").PersonAttributeFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/persons/${id}/attributes`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1134,61 +1228,92 @@ export async function fetchPersonAttributes(
   return res.json() as Promise<import("./types").PersonAttributeFromApi[]>;
 }
 
-// ─── Employee client methods ──────────────────────────────────────────────────
+// ─── Employment client methods ────────────────────────────────────────────────
 
-export async function fetchEmployeeAttributes(
-  id: string,
-): Promise<import("./types").EmployeeAttributeFromApi[]> {
-  const url = `${getApiBaseUrl()}/api/v0/employees/${id}/attributes`;
-  const res = await fetch(url);
+export async function fetchEmployment(id: string): Promise<EmploymentFromApi> {
+  const url = `${getApiBaseUrl()}/api/v0/employments/${id}`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
-      `Employee attributes request failed (${res.status}): ${text || res.statusText}`,
+      `Employment request failed (${res.status}): ${text || res.statusText}`,
     );
   }
-  return res.json() as Promise<import("./types").EmployeeAttributeFromApi[]>;
+  return res.json() as Promise<EmploymentFromApi>;
 }
 
-
-export async function fetchEmployees(params: {
-  limit: number;
-  offset: number;
-}): Promise<EmployeeListResponse> {
-  const url = `${getApiBaseUrl()}/api/v0/employees?limit=${params.limit}&offset=${params.offset}`;
-  const res = await fetch(url);
+export async function fetchEmploymentsByPerson(
+  personId: string,
+): Promise<EmploymentFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/persons/${personId}/employments`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
-      `Employees request failed (${res.status}): ${text || res.statusText}`,
-    );
-  }
-  return res.json() as Promise<EmployeeListResponse>;
-}
-
-// ─── NHI client methods ───────────────────────────────────────────────────────
-
-export async function fetchNHIs(params?: {
-  limit?: number;
-}): Promise<NHIFromApi[]> {
-  const search = new URLSearchParams();
-  if (params?.limit !== undefined) {
-    search.set("limit", String(params.limit));
-  }
-  const qs = search.toString() ? `?${search.toString()}` : "";
-  const url = `${getApiBaseUrl()}/api/v0/nhi${qs}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(
-      `NHIs request failed (${res.status}): ${text || res.statusText}`,
+      `Person employments request failed (${res.status}): ${text || res.statusText}`,
     );
   }
   const data: unknown = await res.json();
   if (!Array.isArray(data)) {
-    throw new Error("NHIs response is not a JSON array");
+    throw new Error("Person employments response is not a JSON array");
   }
-  return data as NHIFromApi[];
+  return data as EmploymentFromApi[];
+}
+
+// ─── Workload client methods ─────────────────────────────────────────────────
+
+export async function fetchWorkloadAttributes(
+  id: string,
+): Promise<import("./types").WorkloadAttributeFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/workloads/${id}/attributes`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Workload attributes request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  return res.json() as Promise<import("./types").WorkloadAttributeFromApi[]>;
+}
+
+export async function fetchWorkloads(params?: {
+  limit?: number;
+  offset?: number;
+}): Promise<WorkloadFromApi[]> {
+  const search = new URLSearchParams();
+  search.set("limit", String(params?.limit ?? 1000));
+  search.set("offset", String(params?.offset ?? 0));
+  const url = `${getApiBaseUrl()}/api/v0/workloads?${search.toString()}`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Workloads request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  const data = (await res.json()) as { items: WorkloadFromApi[] };
+  return data.items;
+}
+
+// ─── OrgUnit client methods ──────────────────────────────────────────────────
+
+export async function fetchOrgUnits(params?: {
+  limit?: number;
+  offset?: number;
+}): Promise<OrgUnitFromApi[]> {
+  const search = new URLSearchParams();
+  search.set("limit", String(params?.limit ?? 1000));
+  search.set("offset", String(params?.offset ?? 0));
+  const url = `${getApiBaseUrl()}/api/v0/org-units?${search.toString()}`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Org units request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  const data = (await res.json()) as { items: OrgUnitFromApi[] };
+  return data.items;
 }
 
 // ─── EmployeeRecord client methods ────────────────────────────────────────────
@@ -1202,7 +1327,7 @@ export async function fetchEmployeeRecords(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/employee-records${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1216,11 +1341,58 @@ export async function fetchEmployeeRecords(params?: {
   return data as EmployeeRecordFromApi[];
 }
 
+export async function fetchEmployeeRecordAttributes(
+  id: string,
+): Promise<import("./types").EmployeeRecordAttributeFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/employee-records/${id}/attributes`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Employee record attributes request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  return res.json() as Promise<import("./types").EmployeeRecordAttributeFromApi[]>;
+}
+
+export async function fetchEmployeeRecordMatch(
+  recordId: string,
+): Promise<import("./types").EmployeeRecordMatchFromApi | null> {
+  const url = `${getApiBaseUrl()}/api/v0/employee-records/${recordId}/match`;
+  const res = await safeFetch(url);
+  if (res.status === 204) {
+    return null;
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Employee record match request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  return res.json() as Promise<import("./types").EmployeeRecordMatchFromApi>;
+}
+
+export async function fetchEmployeeRecordMatches(): Promise<import("./types").EmployeeRecordMatchFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/employee-record-matches`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `Employee record matches request failed (${res.status}): ${text || res.statusText}`,
+    );
+  }
+  const data: unknown = await res.json();
+  if (!Array.isArray(data)) {
+    throw new Error("Employee record matches response is not a JSON array");
+  }
+  return data as import("./types").EmployeeRecordMatchFromApi[];
+}
+
 // ─── Access Analysis client methods ──────────────────────────────────────────
 
 export async function fetchCapabilities(): Promise<CapabilityFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/capabilities`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1236,7 +1408,7 @@ export async function fetchCapabilities(): Promise<CapabilityFromApi[]> {
 
 export async function fetchCapabilityMappings(): Promise<CapabilityMappingFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/capability-mappings`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1259,7 +1431,7 @@ export async function fetchCapabilityGrants(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/capability-grants${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1275,7 +1447,7 @@ export async function fetchCapabilityGrants(params?: {
 
 export async function fetchSodRules(): Promise<SodRuleFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/sod-rules`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1293,7 +1465,7 @@ export async function fetchSodRuleConditions(
   ruleId: number,
 ): Promise<SodRuleConditionFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/sod-rules/${ruleId}/conditions`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1309,7 +1481,7 @@ export async function fetchSodRuleConditions(
 
 export async function fetchFindings(): Promise<FindingFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/findings`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1325,7 +1497,7 @@ export async function fetchFindings(): Promise<FindingFromApi[]> {
 
 export async function fetchMitigations(): Promise<MitigationFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/mitigations`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1341,7 +1513,7 @@ export async function fetchMitigations(): Promise<MitigationFromApi[]> {
 
 export async function fetchScanRuns(): Promise<ScanRunFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/scan-runs`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1357,7 +1529,7 @@ export async function fetchScanRuns(): Promise<ScanRunFromApi[]> {
 
 export async function fetchFeedbacks(): Promise<FeedbackFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/feedbacks`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1375,7 +1547,7 @@ export async function fetchFeedbacks(): Promise<FeedbackFromApi[]> {
 
 export async function fetchLlmModels(): Promise<LLMModelFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/llm/models`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1391,7 +1563,7 @@ export async function fetchLlmModels(): Promise<LLMModelFromApi[]> {
 
 export async function fetchLlmExecutionProfiles(): Promise<LLMExecutionProfileFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/llm/execution-profiles`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1412,7 +1584,7 @@ export async function runInference(
   signal?: AbortSignal,
 ): Promise<LLMInferenceResponse> {
   const url = `${getApiBaseUrl()}/api/v0/inference`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -1433,7 +1605,7 @@ export async function* streamInference(
   options?: Pick<SseParserOptions, "onParseError">,
 ): AsyncGenerator<LLMInferenceStreamChunk> {
   const url = `${getApiBaseUrl()}/api/v0/inference/stream`;
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1472,7 +1644,7 @@ export async function fetchLakeBatches(params?: {
   }
   const qs = search.toString() ? `?${search.toString()}` : "";
   const url = `${getApiBaseUrl()}/api/v0/datalake/batches${qs}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1484,7 +1656,7 @@ export async function fetchLakeBatches(params?: {
 
 export async function fetchLakeStatus(): Promise<LakeStatusFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/lake/status`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1504,7 +1676,7 @@ export async function fetchPlatformLogs(params: {
     search.set("level", params.level);
   }
   const url = `${getApiBaseUrl()}/api/v0/platform/logs?${search.toString()}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1523,6 +1695,8 @@ export async function fetchPlatformLogs(params: {
 export async function fetchPipelineRuns(params: {
   status?: PipelineRunStatus[];
   limit?: number;
+  offset?: number;
+  pipeline?: string;
 }): Promise<PipelineRunSummaryFromApi[]> {
   const search = new URLSearchParams();
   if (params.status !== undefined) {
@@ -1530,41 +1704,55 @@ export async function fetchPipelineRuns(params: {
       search.append("status", s);
     }
   }
+  if (params.pipeline !== undefined && params.pipeline !== "") {
+    search.set("pipeline", params.pipeline);
+  }
   search.set("limit", String(params.limit ?? 100));
-  const url = `${getApiBaseUrl()}/api/v0/pipeline-runs?${search.toString()}`;
-  const res = await fetch(url);
+  if (params.offset !== undefined && params.offset > 0) {
+    search.set("offset", String(params.offset));
+  }
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs?${search.toString()}`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
       `Pipeline runs request failed (${res.status}): ${text || res.statusText}`,
     );
   }
-  const data: unknown = await res.json();
-  if (!Array.isArray(data)) {
-    throw new Error("Pipeline runs response is not a JSON array");
+  const data = (await res.json()) as Partial<PipelineRunsEnvelopeFromApi> & {
+    items?: unknown;
+  };
+  if (!Array.isArray(data.items)) {
+    throw new Error(
+      "Pipeline runs response is not an envelope with items array",
+    );
   }
-  return data as PipelineRunSummaryFromApi[];
+  return data.items as PipelineRunSummaryFromApi[];
 }
 
 export async function fetchPipelineRunDetail(
   runId: string,
 ): Promise<PipelineRunDetailFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipeline-runs/${encodeURIComponent(runId)}`;
-  const res = await fetch(url);
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     throw new Error(
       `Pipeline run detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
     );
   }
-  return res.json() as Promise<PipelineRunDetailFromApi>;
+  const env = (await res.json()) as PipelineRunDetailEnvelopeFromApi;
+  if (env.run === undefined || env.run === null) {
+    throw new Error("Pipeline run detail envelope missing 'run'");
+  }
+  return { ...env.run, steps: env.steps ?? [] };
 }
 
 export async function fetchPipelineStepDetail(
   runId: string,
   stepName: string,
 ): Promise<StepRunDetailFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipeline-runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepName)}`;
-  const res = await fetch(url);
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepName)}`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     throw new Error(
       `Pipeline step detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
@@ -1574,15 +1762,18 @@ export async function fetchPipelineStepDetail(
 }
 
 /**
- * Fetch step-run detail by step UUID (used for lazy DAG node click in run-detail panel).
- * Endpoint: GET /api/v0/pipeline-runs/{run_id}/steps/{step_id}
+ * Fetch step-run detail by step UUID. Backplane's
+ * `GET /api/v0/pipelines/runs/{run_id}/steps/{step}` accepts either a
+ * step_name or a UUID — the handler resolves by UUID first, then by
+ * name. Both call sites (DAG lazy click + named step lookup) share
+ * this endpoint.
  */
 export async function fetchStepDetail(
   runId: string,
   stepId: string,
 ): Promise<StepRunDetailFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipeline-runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}`;
-  const res = await fetch(url);
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}`;
+  const res = await safeFetch(url);
   if (!res.ok) {
     throw new Error(
       `Step detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
@@ -1614,8 +1805,8 @@ async function _extractErrorDetail(response: Response): Promise<string> {
 export async function cancelPipelineRun(
   runId: string,
 ): Promise<CancelPipelineRunResponseFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipeline-runs/${runId}/cancel`;
-  const res = await fetch(url, { method: "POST" });
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/cancel`;
+  const res = await safeFetch(url, { method: "POST" });
   if (!res.ok) {
     const detail = await _extractErrorDetail(res);
     throw new Error(
@@ -1628,8 +1819,8 @@ export async function cancelPipelineRun(
 export async function retryPipelineRun(
   runId: string,
 ): Promise<RetryPipelineRunResponseFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipeline-runs/${runId}/retry`;
-  const res = await fetch(url, { method: "POST" });
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/retry`;
+  const res = await safeFetch(url, { method: "POST" });
   if (!res.ok) {
     const detail = await _extractErrorDetail(res);
     throw new Error(
@@ -1656,7 +1847,7 @@ export class TriggerPipelineRunError extends Error {
 
 export async function fetchPipelines(): Promise<PipelineSummaryFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/pipelines`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -1672,13 +1863,30 @@ export async function fetchPipelines(): Promise<PipelineSummaryFromApi[]> {
 
 export async function fetchPipelineDetail(name: string): Promise<PipelineDetailFromApi> {
   const url = `${getApiBaseUrl()}/api/v0/pipelines/${encodeURIComponent(name)}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     throw new Error(
       `Pipeline detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
     );
   }
   return res.json() as Promise<PipelineDetailFromApi>;
+}
+
+/**
+ * GET /api/v0/pipelines/{name}/source — the raw YAML the loader read.
+ * Backplane reads the file fresh on every call (`text/plain`), so an
+ * operator who edits the file on disk between reloads sees the current
+ * contents.
+ */
+export async function fetchPipelineSource(name: string): Promise<string> {
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/${encodeURIComponent(name)}/source`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Pipeline source request failed (${res.status}): ${await _extractErrorDetail(res)}`,
+    );
+  }
+  return res.text();
 }
 
 // ─── Pipeline schema (.well-known) ───────────────────────────────────────────
@@ -1694,7 +1902,7 @@ export async function fetchPipelineSchema(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const url = `${getApiBaseUrl()}/.well-known/pipeline-schema.json`;
-  const res = await fetch(url, { signal });
+  const res = await safeFetch(url, { signal });
   if (!res.ok) {
     const detail = await _extractErrorDetail(res);
     throw new Error(
@@ -1815,7 +2023,7 @@ export async function fetchIncomingDeltaItems(params?: {
   if (params?.operation !== undefined) { search.set("operation", params.operation); }
   if (params?.cursor !== undefined && params.cursor !== "") { search.set("cursor", params.cursor); }
   const url = `${getApiBaseUrl()}/api/v0/inventory-reconciles/delta-items?${search.toString()}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`Incoming delta items request failed (${res.status}): ${text || res.statusText}`);
@@ -1849,7 +2057,7 @@ export async function fetchOutgoingPlanItems(params?: {
   if (params?.subject_type !== undefined) { search.set("subject_type", params.subject_type); }
   if (params?.offset !== undefined) { search.set("offset", String(params.offset)); }
   const url = `${getApiBaseUrl()}/api/v0/plans/items?${search.toString()}`;
-  const res = await fetch(url);
+  const res = await safeFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`Outgoing plan items request failed (${res.status}): ${text || res.statusText}`);
@@ -1878,10 +2086,11 @@ export async function fetchAccessStateDiffCount(): Promise<AccessStateDiffCount>
 }
 
 export async function triggerPipelineRun(
-  req: CreatePipelineRunRequest,
+  pipelineName: string,
+  req: CreatePipelineRunRequest = {},
 ): Promise<CreatePipelineRunResponseFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipeline-runs`;
-  const res = await fetch(url, {
+  const url = `${getApiBaseUrl()}/api/v0/pipelines/${encodeURIComponent(pipelineName)}/runs`;
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -1892,3 +2101,70 @@ export async function triggerPipelineRun(
   const detail = await _extractErrorDetail(res);
   throw new TriggerPipelineRunError(res.status, detail);
 }
+
+// ─── Cartridges ──────────────────────────────────────────────────────────────
+
+export async function fetchCartridges(): Promise<CartridgeListItemFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/cartridges`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Cartridges request failed (${res.status}): ${await _extractErrorDetail(res)}`,
+    );
+  }
+  const data: unknown = await res.json();
+  if (!Array.isArray(data)) {
+    throw new Error("Cartridges response is not a JSON array");
+  }
+  return data as CartridgeListItemFromApi[];
+}
+
+export async function fetchCartridgeDetail(id: string): Promise<CartridgeDetailFromApi> {
+  const url = `${getApiBaseUrl()}/api/v0/cartridges/${encodeURIComponent(id)}`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Cartridge detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
+    );
+  }
+  return res.json() as Promise<CartridgeDetailFromApi>;
+}
+
+export async function fetchCartridgePipelines(id: string): Promise<CartridgeFileItemFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/cartridges/${encodeURIComponent(id)}/pipelines`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Cartridge pipelines request failed (${res.status}): ${await _extractErrorDetail(res)}`,
+    );
+  }
+  const data: unknown = await res.json();
+  return Array.isArray(data) ? (data as CartridgeFileItemFromApi[]) : [];
+}
+
+export async function fetchCartridgePolicies(id: string): Promise<CartridgeFileItemFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/cartridges/${encodeURIComponent(id)}/policies`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Cartridge policies request failed (${res.status}): ${await _extractErrorDetail(res)}`,
+    );
+  }
+  const data: unknown = await res.json();
+  return Array.isArray(data) ? (data as CartridgeFileItemFromApi[]) : [];
+}
+
+// ─── Workers (derived) ───────────────────────────────────────────────────────
+
+export async function fetchWorkers(): Promise<WorkerSummaryFromApi[]> {
+  const url = `${getApiBaseUrl()}/api/v0/workers`;
+  const res = await safeFetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Workers request failed (${res.status}): ${await _extractErrorDetail(res)}`,
+    );
+  }
+  const data = (await res.json()) as Partial<WorkerListResponseFromApi>;
+  return Array.isArray(data.items) ? (data.items as WorkerSummaryFromApi[]) : [];
+}
+

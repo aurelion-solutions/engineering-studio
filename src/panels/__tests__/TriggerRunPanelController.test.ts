@@ -98,10 +98,10 @@ function makeChannel() {
 // ─── API stubs ────────────────────────────────────────────────────────────────
 
 type FetchPipelinesFn = () => Promise<{ name: string }[]>;
-type TriggerPipelineRunFn = (req: {
-  pipeline_name: string;
-  args?: Record<string, unknown> | undefined;
-}) => Promise<{ pipeline_run_id: string; status: string; pipeline_version: number; created: boolean }>;
+type TriggerPipelineRunFn = (
+  pipelineName: string,
+  req?: { args?: Record<string, unknown> | undefined; pipeline_version?: number },
+) => Promise<{ run_id: string; status: string; pipeline_version: number; created: boolean }>;
 
 let fetchPipelinesStub: FetchPipelinesFn = async () => [
   { name: "pipe-a" },
@@ -109,7 +109,7 @@ let fetchPipelinesStub: FetchPipelinesFn = async () => [
 ];
 
 let triggerPipelineRunStub: TriggerPipelineRunFn = async () => ({
-  pipeline_run_id: "run-001",
+  run_id: "run-001",
   status: "pending",
   pipeline_version: 1,
   created: true,
@@ -266,7 +266,7 @@ describe("TriggerRunPanelController", () => {
     currentFakePanel = undefined;
     fetchPipelinesStub = async () => [{ name: "pipe-a" }, { name: "pipe-b" }];
     triggerPipelineRunStub = async () => ({
-      pipeline_run_id: "run-001",
+      run_id: "run-001",
       status: "pending",
       pipeline_version: 1,
       created: true,
@@ -458,7 +458,7 @@ describe("TriggerRunPanelController", () => {
     let triggerCallCount = 0;
     triggerPipelineRunStub = async () => {
       triggerCallCount++;
-      return { pipeline_run_id: "run-001", status: "pending", pipeline_version: 1, created: true };
+      return { run_id: "run-001", status: "pending", pipeline_version: 1, created: true };
     };
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { TriggerRunPanelController } = require(CONTROLLER_PATH) as ControllerModule;

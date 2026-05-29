@@ -7,12 +7,13 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  pipelineDefinitionHeaderColumns,
-  buildPipelineDefinitionHeaderRows,
+  buildPipelineDefinitionEntityHeader,
   pipelineDefinitionTriggersColumns,
   buildPipelineDefinitionTriggersSection,
+  pipelineDefinitionRunsColumns,
+  buildPipelineDefinitionRunsSection,
 } from "../pipelineDefinitionDetailRenderer";
-import type { PipelineDetailFromApi } from "../../../api/types";
+import type { PipelineDetailFromApi, PipelineRunSummaryFromApi } from "../../../api/types";
 
 function makeDetail(overrides: Partial<PipelineDetailFromApi> = {}): PipelineDetailFromApi {
   return {
@@ -30,44 +31,109 @@ function makeDetail(overrides: Partial<PipelineDetailFromApi> = {}): PipelineDet
   };
 }
 
-describe("pipelineDefinitionHeaderColumns", () => {
-  it("columns_match_spec", () => {
-    assert.deepEqual(pipelineDefinitionHeaderColumns(), ["Field", "Value"]);
+describe("buildPipelineDefinitionEntityHeader", () => {
+  it("title_is_pipeline_name", () => {
+    const header = buildPipelineDefinitionEntityHeader(makeDetail({ name: "smoke.echo" }));
+    assert.equal(header.title, "smoke.echo");
+  });
+
+  it("contains_pipeline_version_schema_version_source_path_no_content_hash_no_step_count", () => {
+    const header = buildPipelineDefinitionEntityHeader(makeDetail());
+    const labels = header.fields.map((f) => f.label);
+    assert.ok(labels.includes("Pipeline version"));
+    assert.ok(labels.includes("Schema version"));
+    assert.ok(labels.includes("Source path"));
+    assert.ok(!labels.includes("Version"));
+    assert.ok(!labels.includes("Content hash"));
+    assert.ok(!labels.includes("Step count"));
+    assert.ok(!labels.includes("content_hash"));
+    assert.ok(!labels.includes("step_count"));
+  });
+
+  it("pipeline_version_and_schema_version_are_badges", () => {
+    const header = buildPipelineDefinitionEntityHeader(makeDetail({ version: 5, schema_version: 1 }));
+    const ver = header.fields.find((f) => f.label === "Pipeline version");
+    const sch = header.fields.find((f) => f.label === "Schema version");
+    assert.equal(ver?.display, "badge");
+    assert.equal(ver?.value, "5");
+    assert.equal(sch?.display, "badge");
+    assert.equal(sch?.value, "1");
+  });
+
+  it("description_field_is_omitted_when_null_or_empty", () => {
+    const nullH = buildPipelineDefinitionEntityHeader(makeDetail({ description: null }));
+    assert.equal(nullH.fields.find((f) => f.label === "Description"), undefined);
+    const emptyH = buildPipelineDefinitionEntityHeader(makeDetail({ description: "" }));
+    assert.equal(emptyH.fields.find((f) => f.label === "Description"), undefined);
+  });
+
+  it("description_present_when_non_empty", () => {
+    const header = buildPipelineDefinitionEntityHeader(makeDetail({ description: "a test pipeline" }));
+    const desc = header.fields.find((f) => f.label === "Description");
+    assert.equal(desc?.value, "a test pipeline");
   });
 });
 
-describe("buildPipelineDefinitionHeaderRows", () => {
-  it("header_rows_present_for_all_documented_fields", () => {
-    const detail = makeDetail();
-    const rows = buildPipelineDefinitionHeaderRows(detail);
-    const ids = rows.map((r) => r.id);
-    const expected = [
-      "name",
-      "version",
-      "schema_version",
-      "description",
-      "step_count",
-      "content_hash",
-      "source_path",
-    ];
-    assert.deepEqual(ids, expected);
+describe("pipelineDefinitionRunsColumns", () => {
+  it("columns_match_spec_no_current_step", () => {
+    assert.deepEqual(pipelineDefinitionRunsColumns(), [
+      "Status",
+      "Duration",
+      "Published (UTC)",
+      "Started (UTC)",
+      "Finished (UTC)",
+    ]);
+  });
+});
+
+function makeRun(overrides: Partial<PipelineRunSummaryFromApi> = {}): PipelineRunSummaryFromApi {
+  return {
+    id: "run-a",
+    pipeline_name: "my-pipeline",
+    pipeline_version: 1,
+    content_hash: "abc",
+    status: "completed",
+    trigger_source: "http",
+    current_step: null,
+    started_at: "2026-05-11T12:00:00Z",
+    finished_at: "2026-05-11T12:00:30Z",
+    error: null,
+    created_at: "2026-05-11T11:59:00Z",
+    updated_at: "2026-05-11T12:00:30Z",
+    ...overrides,
+  };
+}
+
+describe("buildPipelineDefinitionRunsSection", () => {
+  it("renders_one_row_per_run_with_pretty_timestamps_no_step_cell", () => {
+    const section = buildPipelineDefinitionRunsSection([makeRun()], 0, 20, false);
+    assert.equal(section.rows.length, 1);
+    // 5 cells: Status | Duration | Published | Started | Finished
+    assert.equal(section.rows[0].cells.length, 5);
+    assert.equal(section.rows[0].cells[0].kind, "status");
+    assert.equal(section.rows[0].cells[1].value, "30s");
+    assert.equal(section.rows[0].cells[2].value, "2026-05-11 11:59:00");
+    assert.equal(section.rows[0].cells[3].value, "2026-05-11 12:00:00");
+    assert.equal(section.rows[0].cells[4].value, "2026-05-11 12:00:30");
   });
 
-  it("null_description_renders_empty_string", () => {
-    const detail = makeDetail({ description: null });
-    const rows = buildPipelineDefinitionHeaderRows(detail);
-    const row = rows.find((r) => r.id === "description");
-    assert.ok(row);
-    assert.equal(row.cells[1].value, "");
+  it("row_id_is_run_id_for_drill_down", () => {
+    const section = buildPipelineDefinitionRunsSection([makeRun({ id: "uuid-xyz" })], 0, 20, false);
+    assert.equal(section.rows[0].id, "uuid-xyz");
   });
 
-  it("version_is_badge_kind", () => {
-    const detail = makeDetail({ version: 5 });
-    const rows = buildPipelineDefinitionHeaderRows(detail);
-    const row = rows.find((r) => r.id === "version");
-    assert.ok(row);
-    assert.equal(row.cells[1].kind, "badge");
-    assert.equal(row.cells[1].value, "5");
+  it("section_carries_pagination_meta", () => {
+    const section = buildPipelineDefinitionRunsSection([], 3, 20, true);
+    assert.equal(section.meta?.routingKey, "pipelineDefinitionRun");
+    assert.equal(section.meta?.page, 3);
+    assert.equal(section.meta?.pageSize, 20);
+    assert.equal(section.meta?.hasMore, true);
+  });
+
+  it("empty_first_page_yields_placeholder_row", () => {
+    const section = buildPipelineDefinitionRunsSection([], 0, 20, false);
+    assert.equal(section.rows.length, 1);
+    assert.equal(section.rows[0].id, "no-runs");
   });
 });
 

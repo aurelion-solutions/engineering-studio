@@ -107,61 +107,55 @@ describe("PipelinesTreeDataProvider", () => {
     delete require.cache[require.resolve(TREE_PATH)];
   });
 
-  it("top_level_returns_nine_nodes_with_separator_after_definitions", () => {
+  it("top_level_returns_status_nodes_then_separator_then_workers_entry", () => {
     const { PipelinesTreeDataProvider } = loadTreeModule();
     const provider = new PipelinesTreeDataProvider();
     const children = provider.getChildren(undefined);
+    // 7 status buckets + 1 separator + 1 workers entry
     assert.equal(children.length, 9);
-    const expectedIds = [
-      "definitions",
-      "separator",
-      "running",
+    const expectedStatusIds = [
       "pending",
+      "running",
       "awaiting_event",
       "failed",
       "failed_timeout",
       "cancelled",
       "completed",
     ];
-    const actualIds = children.map((c) => {
-      if (c.kind === "pipelineStatus") return c.statusKey;
-      if (c.kind === "pipelineDefinitions") return "definitions";
-      return "separator";
-    });
-    assert.deepEqual(actualIds, expectedIds);
+    const statusIds = children
+      .filter((c) => c.kind === "pipelineStatus")
+      .map((c) => c.statusKey);
+    assert.deepEqual(statusIds, expectedStatusIds);
+    assert.equal(children[7].kind, "pipelineSeparator");
+    assert.equal(children[8].kind, "workersEntry");
   });
 
-  it("getChildren_of_leaf_returns_empty", () => {
+  it("workers_entry_carries_open_detail_panel_command", () => {
     const { PipelinesTreeDataProvider } = loadTreeModule();
     const provider = new PipelinesTreeDataProvider();
     const children = provider.getChildren(undefined);
-    const defsLeaf = children.find((c) => c.kind === "pipelineDefinitions");
-    assert.ok(defsLeaf);
-    const nested = provider.getChildren(defsLeaf);
+    const entry = children.find((c) => c.kind === "workersEntry");
+    assert.ok(entry?.command);
+    assert.equal(entry.command.command, "aurelion.openDetailPanel");
+    assert.equal(entry.command.arguments[0]["kind"], "workers");
+  });
+
+  it("getChildren_of_status_leaf_returns_empty", () => {
+    const { PipelinesTreeDataProvider } = loadTreeModule();
+    const provider = new PipelinesTreeDataProvider();
+    const children = provider.getChildren(undefined);
+    const statusLeaf = children.find((c) => c.kind === "pipelineStatus");
+    assert.ok(statusLeaf);
+    const nested = provider.getChildren(statusLeaf);
     assert.deepEqual(nested, []);
   });
 
-  it("separator_node_has_no_command_no_context", () => {
+  it("status_node_carries_pipelineStatus_context_value", () => {
     const { PipelinesTreeDataProvider } = loadTreeModule();
     const provider = new PipelinesTreeDataProvider();
     const children = provider.getChildren(undefined);
-    const sep = children.find((c) => c.kind === "pipelineSeparator");
-    assert.ok(sep, "Separator node not found");
-    assert.equal(sep.command, undefined, "Separator must not be clickable");
-    assert.equal(sep.contextValue, "aurelion.pipelineSeparator");
-  });
-
-  it("definitions_node_has_distinct_context_value", () => {
-    const { PipelinesTreeDataProvider } = loadTreeModule();
-    const provider = new PipelinesTreeDataProvider();
-    const children = provider.getChildren(undefined);
-
-    const defsNode = children.find((c) => c.kind === "pipelineDefinitions");
     const statusNode = children.find((c) => c.kind === "pipelineStatus");
-
-    assert.ok(defsNode, "Definitions node not found");
     assert.ok(statusNode, "Status node not found");
-    assert.equal(defsNode.contextValue, "aurelion.pipelineDefinitions");
     assert.equal(statusNode.contextValue, "aurelion.pipelineStatus");
   });
 
@@ -201,19 +195,6 @@ describe("PipelinesTreeDataProvider", () => {
     }
   });
 
-  it("definitions_node_has_open_definitions_command", () => {
-    const { PipelinesTreeDataProvider } = loadTreeModule();
-    const provider = new PipelinesTreeDataProvider();
-    const children = provider.getChildren(undefined);
-    const defs = children.find((c) => c.kind === "pipelineDefinitions");
-    assert.ok(defs, "Definitions node not found");
-    assert.ok(defs.command, "Definitions node must have a command");
-    assert.equal(defs.command.command, "aurelion.openDetailPanel");
-    const arg = defs.command.arguments[0];
-    assert.equal(arg["kind"], "pipelineDefinitions");
-    assert.equal(arg["ctxKey"], "pipeline-definitions");
-  });
-
   it("command_arguments_pass_isOpenDetailPanelArg_guard", () => {
     // Guards module is pure (no vscode dep) — import compiled JS directly.
     const guardsPath = path.resolve(
@@ -239,15 +220,5 @@ describe("PipelinesTreeDataProvider", () => {
         `isOpenDetailPanelArg returned false for statusKey=${node.statusKey}`,
       );
     }
-
-    // definitions node must also pass the guard
-    const defsNode = children.find((c) => c.kind === "pipelineDefinitions");
-    assert.ok(defsNode?.command, "Definitions node must have a command");
-    const defsArg = defsNode.command.arguments[0];
-    assert.equal(
-      isOpenDetailPanelArg(defsArg),
-      true,
-      "isOpenDetailPanelArg returned false for pipelineDefinitions command arg",
-    );
   });
 });

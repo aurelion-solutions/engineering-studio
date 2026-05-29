@@ -2,14 +2,11 @@
  * Pure domain definitions for the Pipelines tree.
  * No `vscode` import — unit-testable via `node --test`.
  *
- * Status key order:
- *   definitions, running, pending, awaiting_event, failed,
+ * Status key order — chronological from the run's point of view:
+ *   pending, running, awaiting_event, failed,
  *   failed_timeout, cancelled, completed
  *
- * `definitions` leads the list as a UI-only marker (no enum counterpart);
- * the tree renders a visual separator after it (see tree.ts).
- *
- * The remaining 7 keys are real PipelineRunStatus enum values
+ * All 7 keys are real PipelineRunStatus enum values
  * (aurelion-kernel/src/platform/orchestrator/models.py:26–41).
  * `cancelling` is deliberately omitted — it is a transient state
  * surfaced under `running` in Step 25b.
@@ -17,7 +14,6 @@
  */
 
 export type PipelineStatusKey =
-  | "definitions"
   | "running"
   | "pending"
   | "awaiting_event"
@@ -34,9 +30,8 @@ export type PipelineStatusDef = {
 
 export function buildPipelineStatusDefs(): PipelineStatusDef[] {
   return [
-    { key: "definitions", label: "Definitions", iconId: "list-unordered" },
-    { key: "running", label: "Running", iconId: "sync" },
     { key: "pending", label: "Pending", iconId: "clock" },
+    { key: "running", label: "Running", iconId: "sync" },
     { key: "awaiting_event", label: "Awaiting Event", iconId: "bell" },
     { key: "failed", label: "Failed", iconId: "error" },
     { key: "failed_timeout", label: "Failed (Timeout)", iconId: "watch" },

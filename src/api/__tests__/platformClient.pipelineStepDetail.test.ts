@@ -121,7 +121,7 @@ describe("fetchPipelineStepDetail", () => {
     const { fetchPipelineStepDetail } = require(CLIENT_PATH) as StepDetailModule;
     await fetchPipelineStepDetail(runId, stepName);
 
-    const expectedSuffix = `/api/v0/pipeline-runs/${runId}/steps/${stepName}`;
+    const expectedSuffix = `/api/v0/pipelines/runs/${runId}/steps/${stepName}`;
     assert.ok(
       lastFetchUrl?.endsWith(expectedSuffix),
       `Expected URL to end with ${expectedSuffix}, got: ${lastFetchUrl}`,

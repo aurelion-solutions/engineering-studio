@@ -3,8 +3,11 @@
  * Pure module — no `vscode` import, no wall-clock calls, deterministic output.
  */
 
-import type { PipelineDetailFromApi } from "../../api/types";
-import type { PanelRow, Section } from "../types";
+import type {
+  PipelineDetailFromApi,
+  PipelineRunSummaryFromApi,
+} from "../../api/types";
+import type { EntityHeader, PanelRow, Section } from "../types";
 import {
   classifyStep,
   buildNodeLabel,
@@ -20,22 +23,27 @@ export type {
   DagDescriptor,
 } from "./pipelineDagShared";
 
-export function pipelineDefinitionHeaderColumns(): string[] {
-  return ["Field", "Value"];
-}
-
-export function buildPipelineDefinitionHeaderRows(
+/**
+ * Entity header for the pipeline definition panel — same pattern as
+ * Workload / Pipeline run. `content_hash` and `step_count` are
+ * intentionally omitted: the hash is operationally useless to a human
+ * reader, and step_count is already obvious from the DAG below.
+ */
+export function buildPipelineDefinitionEntityHeader(
   detail: PipelineDetailFromApi,
-): PanelRow[] {
-  return [
-    { id: "name",          cells: [{ kind: "kv", value: "name" },          { kind: "text",  value: detail.name }] },
-    { id: "version",       cells: [{ kind: "kv", value: "version" },       { kind: "badge", value: String(detail.version) }] },
-    { id: "schema_version",cells: [{ kind: "kv", value: "schema_version" },{ kind: "badge", value: String(detail.schema_version) }] },
-    { id: "description",   cells: [{ kind: "kv", value: "description" },   { kind: "text",  value: detail.description ?? "" }] },
-    { id: "step_count",    cells: [{ kind: "kv", value: "step_count" },    { kind: "text",  value: String(detail.step_count) }] },
-    { id: "content_hash",  cells: [{ kind: "kv", value: "content_hash" },  { kind: "text",  value: detail.content_hash }] },
-    { id: "source_path",   cells: [{ kind: "kv", value: "source_path" },   { kind: "text",  value: detail.source_path }] },
+): EntityHeader {
+  const fields: EntityHeader["fields"] = [
+    { label: "Pipeline version", value: String(detail.version),        display: "badge" },
+    { label: "Schema version",   value: String(detail.schema_version), display: "badge" },
+    { label: "Source path",      value: detail.source_path },
   ];
+  if (detail.description !== null && detail.description !== "") {
+    fields.splice(2, 0, { label: "Description", value: detail.description, copy: false });
+  }
+  return {
+    title: detail.name,
+    fields,
+  };
 }
 
 export function pipelineDefinitionTriggersColumns(): string[] {
@@ -88,6 +96,91 @@ export function buildPipelineDefinitionTriggersSection(
     title: "Triggers",
     columns: pipelineDefinitionTriggersColumns(),
     rows,
+  };
+}
+
+// ─── Runs section (paginated) ────────────────────────────────────────────────
+
+export function pipelineDefinitionRunsColumns(): string[] {
+  return [
+    "Status",
+    "Duration",
+    "Published (UTC)",
+    "Started (UTC)",
+    "Finished (UTC)",
+  ];
+}
+
+function formatTsPretty(iso: string | null | undefined): string {
+  if (iso === null || iso === undefined || iso === "") {
+    return "";
+  }
+  const m = /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(iso);
+  return m !== null ? `${m[1]} ${m[2]}` : iso;
+}
+
+function formatDuration(started: string | null, finished: string | null): string {
+  if (started === null) { return ""; }
+  if (finished === null) { return "…"; }
+  const ms = Date.parse(finished) - Date.parse(started);
+  if (Number.isNaN(ms) || ms < 0) { return ""; }
+  const s = Math.floor(ms / 1000);
+  if (s < 60) { return `${s}s`; }
+  return `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/**
+ * Build a paginated section listing runs of this pipeline. The
+ * controller is responsible for fetching the right slice (limit/offset);
+ * this builder just formats whatever runs it got and stamps the
+ * pagination meta the webview needs to render Prev/Next controls.
+ */
+export function buildPipelineDefinitionRunsSection(
+  runs: PipelineRunSummaryFromApi[],
+  page: number,
+  pageSize: number,
+  hasMore: boolean,
+): Section {
+  if (runs.length === 0 && page === 0) {
+    return {
+      title: "Runs",
+      columns: pipelineDefinitionRunsColumns(),
+      rows: [
+        {
+          id: "no-runs",
+          cells: pipelineDefinitionRunsColumns().map(() => ({ kind: "text" as const, value: "" })),
+        },
+      ],
+      meta: {
+        routingKey: "pipelineDefinitionRun",
+        page,
+        pageSize,
+        hasMore,
+      },
+    };
+  }
+  const rows: PanelRow[] = runs.map((r) => ({
+    id: r.id,
+    cells: [
+      { kind: "status" as const, value: r.status },
+      { kind: "text" as const,   value: formatDuration(r.started_at, r.finished_at) },
+      { kind: "ts" as const,     value: formatTsPretty(r.created_at) },
+      { kind: "ts" as const,     value: formatTsPretty(r.started_at) },
+      { kind: "ts" as const,     value: formatTsPretty(r.finished_at) },
+    ],
+    meta: { clickable: "1" },
+  }));
+  return {
+    title: "Runs",
+    columns: pipelineDefinitionRunsColumns(),
+    rows,
+    meta: {
+      clickable: "1",
+      routingKey: "pipelineDefinitionRun",
+      page,
+      pageSize,
+      hasMore,
+    },
   };
 }
 

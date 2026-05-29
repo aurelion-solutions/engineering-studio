@@ -154,14 +154,13 @@ export class TriggerRunPanelController implements vscode.Disposable {
     }
 
     try {
-      const response = await triggerPipelineRun({
-        pipeline_name: pipelineName,
+      const response = await triggerPipelineRun(pipelineName, {
         args: args ?? {},
       });
-      // Log only pipeline_run_id, not args.
+      // Log only run_id, not args.
       this.extensionChannel.info(
         "TriggerRunPanelController: run created",
-        response.pipeline_run_id,
+        response.run_id,
       );
       void this.panel?.webview.postMessage({ type: "submitOk" });
       void vscode.commands.executeCommand("aurelion.refreshPipelines");

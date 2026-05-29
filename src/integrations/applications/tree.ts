@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { fetchApplications } from "../../api/platformClient";
+import { BackplaneUnreachableError, fetchApplications } from "../../api/platformClient";
 import { applicationsToNodes } from "./applicationsMapper";
 import { shouldStartReconnect, shouldStopReconnect } from "./applicationsTreeReconnect";
 
@@ -47,6 +47,16 @@ export class ApplicationsTreeDataProvider
 
   private appNodes: AppNode[] = [];
   private isRefreshing = false;
+  /**
+   * Deferred that resolves on the first `refresh()` completion (success
+   * OR failure — we just need to know the first round-trip is over).
+   * `getChildren()` returns it as a Promise on the very first call so
+   * VS Code shows its built-in TreeView progress indicator instead of
+   * an empty pane while the initial fetch is in flight.
+   * After the first refresh we drop it and getChildren goes synchronous.
+   */
+  private firstLoadPromise: Promise<void> | null = null;
+  private firstLoadResolve: (() => void) | null = null;
   private consecutiveFailures = 0;
   private lastSuccessAt: Date | null = null;
   private treeView: vscode.TreeView<Node> | undefined;
@@ -65,6 +75,9 @@ export class ApplicationsTreeDataProvider
 
   constructor(extensionChannel: vscode.LogOutputChannel) {
     this.extensionChannel = extensionChannel;
+    this.firstLoadPromise = new Promise<void>((resolve) => {
+      this.firstLoadResolve = resolve;
+    });
   }
 
   setTreeView(view: vscode.TreeView<Node>): void {
@@ -128,10 +141,15 @@ export class ApplicationsTreeDataProvider
   }
 
   getChildren(element?: Node): vscode.ProviderResult<Node[]> {
-    if (element === undefined) {
-      return this.appNodes;
+    if (element !== undefined) {
+      return [];
     }
-    return [];
+    // First call before the initial fetch finished: return a Promise.
+    // VS Code shows the native TreeView progress indicator while we await.
+    if (this.firstLoadPromise !== null) {
+      return this.firstLoadPromise.then(() => this.appNodes);
+    }
+    return this.appNodes;
   }
 
   async refreshApplication(appId: string): Promise<void> {
@@ -183,29 +201,60 @@ export class ApplicationsTreeDataProvider
     } catch (e) {
       this.extensionChannel.error("Applications refresh failed", String(e));
       this.appNodes = [];
-      this._lastRefreshFailed = true;
 
-      const wasZero = this.consecutiveFailures === 0;
-      this.consecutiveFailures += 1;
+      // Distinguish a network-level failure (port unreachable, DNS,
+      // TLS) from an HTTP error (4xx / 5xx). Only the former should
+      // trigger the global "Kernel unreachable" badge + reconnect
+      // loop — a missing or broken /api/v0/applications route is a
+      // route problem, not a platform-down problem.
+      const isUnreachable = e instanceof BackplaneUnreachableError;
+      this._lastRefreshFailed = isUnreachable;
 
-      if (shouldStartReconnect(wasZero, this.reconnectTimer !== undefined)) {
-        this.reconnectTimer = setInterval(() => {
-          void this.refresh();
-        }, 2000);
-      }
+      if (isUnreachable) {
+        const wasZero = this.consecutiveFailures === 0;
+        this.consecutiveFailures += 1;
 
-      if (this.treeView) {
-        const stamp = this.lastSuccessAt
-          ? this.lastSuccessAt.toLocaleTimeString(undefined, { hour12: false })
-          : "never";
-        this.treeView.message = `Kernel unreachable — last successful refresh: ${stamp}`;
+        if (shouldStartReconnect(wasZero, this.reconnectTimer !== undefined)) {
+          this.reconnectTimer = setInterval(() => {
+            void this.refresh();
+          }, 2000);
+        }
+
+        if (this.treeView) {
+          const stamp = this.lastSuccessAt
+            ? this.lastSuccessAt.toLocaleTimeString(undefined, { hour12: false })
+            : "never";
+          this.treeView.message = `Kernel unreachable — last successful refresh: ${stamp}`;
+        }
+
+        showRetryToast = wasZero;
+      } else {
+        // HTTP error — show the detail inline but don't tear down
+        // the rest of the UI.
+        if (this.treeView) {
+          this.treeView.message = `Applications endpoint failed: ${String(e)}`;
+        }
+        // Reset reconnect bookkeeping so a subsequent real outage
+        // still triggers the badge.
+        this.consecutiveFailures = 0;
+        if (this.reconnectTimer !== undefined) {
+          clearInterval(this.reconnectTimer);
+          this.reconnectTimer = undefined;
+        }
       }
 
       this._onDidChangeTreeData.fire();
-
-      showRetryToast = wasZero;
     } finally {
       this.isRefreshing = false;
+      // Resolve the first-load deferred regardless of outcome — VS Code
+      // must stop spinning even if the kernel is down; the failure
+      // banner takes over from there.
+      if (this.firstLoadResolve !== null) {
+        const resolve = this.firstLoadResolve;
+        this.firstLoadResolve = null;
+        this.firstLoadPromise = null;
+        resolve();
+      }
       this._onDidChangeState.fire();
     }
 

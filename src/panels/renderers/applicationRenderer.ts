@@ -4,7 +4,7 @@
  */
 
 import type { ApplicationFromApi, ConnectorInstanceFromApi } from "../../api/types";
-import type { EditConfig, PanelOpenArgs, PanelRow, Section } from "../types";
+import type { AppBody, AppHeader, EditConfig, PanelOpenArgs, PanelRow, Section } from "../types";
 
 export type ApplicationDetailData = {
   app: ApplicationFromApi;
@@ -27,23 +27,45 @@ function formatTs(iso: string): string {
   return m ? `UTC ${m[1]} ${m[2]}` : iso;
 }
 
-export function buildApplicationRows(data: ApplicationDetailData): PanelRow[] {
-  const { app } = data;
-  const kvPairs: Array<[string, string]> = [
-    ["name", app.name],
-    ["code", app.code],
-    ["is_active", String(app.is_active)],
-    ["required_tags", app.required_connector_tags.join(", ") || "(none)"],
-    ["created", formatTs(app.created_at)],
-    ["updated", formatTs(app.updated_at)],
-  ];
-  return kvPairs.map(([key, value]) => ({
-    id: `kv-${key}`,
-    cells: [
-      { kind: "kv" as const, value: key },
-      { kind: "text" as const, value },
-    ],
-  }));
+/**
+ * Application panels use a custom layout (header + body); the kv table
+ * is hidden, so no row payload is needed here.
+ */
+export function buildApplicationRows(_data: ApplicationDetailData): PanelRow[] {
+  return [];
+}
+
+/**
+ * Body payload: tag chip editor on the left, created/updated stamps
+ * on the right. The tag rowId stays `kv-required_tags` so the existing
+ * save flow picks it up by field id.
+ */
+export function buildApplicationBody(app: ApplicationFromApi): AppBody {
+  return {
+    tags: {
+      rowId: "kv-required_tags",
+      values: app.required_connector_tags,
+    },
+    dates: {
+      createdAt: formatTs(app.created_at),
+      updatedAt: formatTs(app.updated_at),
+    },
+  };
+}
+
+/**
+ * Builds the header block shown above the kv table for an Application
+ * panel. Name and is_active are editable from here (the webview wires
+ * the inputs up to the existing save flow via field ids); code is a
+ * read-only label.
+ */
+export function buildApplicationHeader(app: ApplicationFromApi): AppHeader {
+  return {
+    appId: app.id,
+    name: app.name,
+    code: app.code,
+    isActive: app.is_active,
+  };
 }
 
 export function buildConnectorSection(connectors: ConnectorInstanceFromApi[]): Section {
@@ -81,12 +103,19 @@ export function buildConnectorSection(connectors: ConnectorInstanceFromApi[]): S
 }
 
 export function buildEditConfig(app: ApplicationFromApi): EditConfig {
+  // name + is_active no longer live in the table — they are rendered
+  // by the header (see buildApplicationHeader). The header inputs reuse
+  // the same field ids (kv-name / kv-is_active) so the save handler in
+  // the webview finds them with one .edit-input query.
   return {
     appId: app.id,
     fields: [
-      { rowId: "kv-name", inputKind: "text", currentValue: app.name },
-      { rowId: "kv-is_active", inputKind: "boolean", currentValue: String(app.is_active) },
-      { rowId: "kv-required_tags", inputKind: "tags", currentValue: app.required_connector_tags.join(", ") },
+      {
+        rowId: "kv-required_tags",
+        inputKind: "tags",
+        currentValue: app.required_connector_tags.join(", "),
+        currentValues: app.required_connector_tags,
+      },
     ],
   };
 }

@@ -14,14 +14,31 @@ export function inventoryTitle(ctx: PanelOpenArgs): string {
 }
 
 export function inventoryColumns(categoryKey?: string): string[] {
+  // The "↓" suffix on Updated signals that the backend is sorting by
+  // that column descending (newest first). Categories that don't sort
+  // by updated_at (employees, orgUnits) omit it.
   if (categoryKey === "persons") {
-    return ["ID", "External ID", "Full Name"];
+    return ["ID", "External ID", "Full Name", "Updated [UTC] ↓"];
   }
   if (categoryKey === "employees") {
     return ["ID", "Person", "Locked"];
   }
-  return ["ID", "Name", "Description", "Updated"];
+  if (categoryKey === "orgUnits") {
+    return ["ID", "Name", "Description"];
+  }
+  if (categoryKey === "employeeRecords") {
+    return ["ID", "External ID", "Person", "Application"];
+  }
+  return ["ID", "Name", "Description", "Updated [UTC] ↓"];
 }
+
+/** Categories whose top-of-panel ts-filter (From / To) is wired in. */
+export const TS_FILTERED_CATEGORY_KEYS: ReadonlySet<string> = new Set([
+  "customers",
+  "principals",
+  "persons",
+  "workloads",
+]);
 
 export function buildInventoryRows(
   categoryKey: string,
@@ -30,6 +47,9 @@ export function buildInventoryRows(
   const catDef = INVENTORY_CATEGORIES.find((c) => c.key === categoryKey);
   const isPersons = categoryKey === "persons";
   const isEmployees = categoryKey === "employees";
+  const isOrgUnits = categoryKey === "orgUnits";
+  const isEmployeeRecords = categoryKey === "employeeRecords";
+  const hasTsFilter = TS_FILTERED_CATEGORY_KEYS.has(categoryKey);
 
   return data.map((row, idx) => {
     let id = "";
@@ -52,10 +72,45 @@ export function buildInventoryRows(
 
     const shortId = id.length > 8 ? id.slice(0, 8) + "…" : id;
 
+    // Raw ISO `updated_at` for the client-side from/to filter — webview
+    // reads it from `tr.dataset.ts` and parses via `new Date(...)`.
+    const rawTs = hasTsFilter
+      ? String((row as Record<string, unknown>)["updated_at"] ?? "")
+      : "";
+    const baseMeta: Record<string, string> = { clickable: "1" };
+    if (rawTs) {
+      baseMeta["ts"] = rawTs;
+    }
+
     if (isPersons) {
       return {
         id: id || String(idx),
-        meta: { clickable: "1" },
+        meta: baseMeta,
+        cells: [
+          { kind: "text" as const, value: shortId },
+          { kind: "text" as const, value: name },
+          { kind: "text" as const, value: desc },
+          { kind: "ts" as const,   value: ts },
+        ],
+      };
+    }
+
+    if (isEmployees) {
+      return {
+        id: id || String(idx),
+        meta: baseMeta,
+        cells: [
+          { kind: "text" as const, value: shortId },
+          { kind: "text" as const, value: name },
+          { kind: desc ? "badge" as const : "text" as const, value: desc },
+        ],
+      };
+    }
+
+    if (isOrgUnits) {
+      return {
+        id: id || String(idx),
+        meta: baseMeta,
         cells: [
           { kind: "text" as const, value: shortId },
           { kind: "text" as const, value: name },
@@ -64,14 +119,19 @@ export function buildInventoryRows(
       };
     }
 
-    if (isEmployees) {
+    if (isEmployeeRecords) {
+      const recordRow = row as Record<string, unknown>;
+      const externalId = String(recordRow["external_id"] ?? "");
+      const personName = String(recordRow["_person_full_name"] ?? "");
+      const appName    = String(recordRow["_application_name"] ?? "");
       return {
         id: id || String(idx),
-        meta: { clickable: "1" },
+        meta: baseMeta,
         cells: [
-          { kind: "text" as const, value: shortId },
-          { kind: "text" as const, value: name },
-          { kind: desc ? "badge" as const : "text" as const, value: desc },
+          { kind: "text" as const,  value: shortId },
+          { kind: "text" as const,  value: externalId },
+          { kind: "text" as const,  value: personName || "—" },
+          { kind: "badge" as const, value: appName || "—" },
         ],
       };
     }

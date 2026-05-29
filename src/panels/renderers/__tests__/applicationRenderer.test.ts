@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildApplicationRows, buildConnectorSection, applicationColumns, applicationTitle } from "../applicationRenderer";
+import { buildApplicationRows, buildConnectorSection, applicationColumns, applicationTitle, buildEditConfig, buildApplicationHeader, buildApplicationBody } from "../applicationRenderer";
 import type { ApplicationFromApi, ConnectorInstanceFromApi } from "../../../api/types";
 
 const fakeApp: ApplicationFromApi = {
@@ -25,13 +25,9 @@ const fakeConnector: ConnectorInstanceFromApi = {
 };
 
 describe("buildApplicationRows", () => {
-  it("returns kv rows for app fields only (connectors are a separate section)", () => {
+  it("returns no rows — application uses a custom header/body layout", () => {
     const rows = buildApplicationRows({ app: fakeApp, connectors: [fakeConnector] });
-    const kvIds = rows.filter((r) => r.id.startsWith("kv-")).map((r) => r.id);
-    assert.ok(kvIds.length > 0, "Should have kv rows");
-    assert.ok(kvIds[0] === "kv-name", "First kv row should be name");
-    const connRow = rows.find((r) => r.id.startsWith("connector-"));
-    assert.ok(connRow === undefined, "Connector rows should not be in main rows");
+    assert.equal(rows.length, 0);
   });
 });
 
@@ -64,5 +60,54 @@ describe("applicationTitle", () => {
       appName: "Billing",
     });
     assert.ok(title.includes("Billing"), "Title should include app name");
+  });
+});
+
+describe("edit config", () => {
+  it("buildEditConfig carries currentValues for the tags input", () => {
+    const cfg = buildEditConfig({ ...fakeApp, required_connector_tags: ["dev", "aws"] });
+    const tagsField = cfg.fields.find((f) => f.rowId === "kv-required_tags");
+    assert.ok(tagsField);
+    assert.equal(tagsField!.inputKind, "tags");
+    assert.deepEqual(tagsField!.currentValues, ["dev", "aws"]);
+  });
+
+  it("buildEditConfig no longer carries name / is_active — those live in the header", () => {
+    const cfg = buildEditConfig(fakeApp);
+    const fieldIds = cfg.fields.map((f) => f.rowId);
+    assert.ok(!fieldIds.includes("kv-name"), "name must not be in editConfig");
+    assert.ok(!fieldIds.includes("kv-is_active"), "is_active must not be in editConfig");
+  });
+});
+
+describe("buildApplicationHeader", () => {
+  it("returns appId, name, code, isActive", () => {
+    const header = buildApplicationHeader({ ...fakeApp, name: "Billing", code: "billing", is_active: false });
+    assert.deepEqual(header, {
+      appId: fakeApp.id,
+      name: "Billing",
+      code: "billing",
+      isActive: false,
+    });
+  });
+});
+
+describe("buildApplicationBody", () => {
+  it("returns tag row id, current values, and formatted dates", () => {
+    const body = buildApplicationBody({
+      ...fakeApp,
+      required_connector_tags: ["dev", "billing"],
+      created_at: "2024-01-01T00:00:00Z",
+      updated_at: "2024-06-01T12:34:56Z",
+    });
+    assert.equal(body.tags.rowId, "kv-required_tags");
+    assert.deepEqual(body.tags.values, ["dev", "billing"]);
+    assert.ok(body.dates.createdAt.includes("2024-01-01"));
+    assert.ok(body.dates.updatedAt.includes("2024-06-01"));
+  });
+
+  it("handles empty tag set", () => {
+    const body = buildApplicationBody({ ...fakeApp, required_connector_tags: [] });
+    assert.deepEqual(body.tags.values, []);
   });
 });
