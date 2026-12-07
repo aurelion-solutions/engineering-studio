@@ -3,11 +3,11 @@
  * Pure buildRows/columns/sections — no vscode dep.
  */
 
-import type { LLMModelFromApi, LLMExecutionProfileFromApi } from "../../api/types";
-import type { PanelRow, Section } from "../types";
+import type { LLMExecutionProfileFromApi, LLMModelFromApi } from "../../api/types"
+import type { PanelRow, Section } from "../types"
 
 export function llmModelColumns(): string[] {
-  return ["Field", "Value"];
+  return ["Field", "Value"]
 }
 
 export function buildLlmModelRows(model: LLMModelFromApi): PanelRow[] {
@@ -26,26 +26,24 @@ export function buildLlmModelRows(model: LLMModelFromApi): PanelRow[] {
     ["is_active", String(model.is_active)],
     ["created_at", model.created_at],
     ["updated_at", model.updated_at],
-  ];
+  ]
   return kvPairs.map(([key, value]) => ({
     id: `kv-${key}`,
     cells: [
       { kind: "kv" as const, value: key },
       { kind: "text" as const, value },
     ],
-  }));
+  }))
 }
 
-export function buildLlmModelProfilesSection(
-  profiles: LLMExecutionProfileFromApi[],
-): Section {
-  const columns = ["id", "name", "param_overrides", "created_at"];
+export function buildLlmModelProfilesSection(profiles: LLMExecutionProfileFromApi[]): Section {
+  const columns = ["id", "name", "param_overrides", "created_at"]
   if (profiles.length === 0) {
     return {
       title: "Execution Profiles",
       columns,
       rows: [],
-    };
+    }
   }
   const rows: PanelRow[] = profiles.map((p) => ({
     id: `profile-${p.id}`,
@@ -55,10 +53,10 @@ export function buildLlmModelProfilesSection(
       { kind: "text" as const, value: JSON.stringify(p.param_overrides) },
       { kind: "text" as const, value: p.created_at },
     ],
-  }));
+  }))
   return {
     title: "Execution Profiles",
     columns,
     rows,
-  };
+  }
 }

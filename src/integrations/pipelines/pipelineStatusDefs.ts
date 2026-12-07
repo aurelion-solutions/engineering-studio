@@ -20,13 +20,13 @@ export type PipelineStatusKey =
   | "failed"
   | "failed_timeout"
   | "cancelled"
-  | "completed";
+  | "completed"
 
 export type PipelineStatusDef = {
-  key: PipelineStatusKey;
-  label: string;
-  iconId: string;
-};
+  key: PipelineStatusKey
+  label: string
+  iconId: string
+}
 
 export function buildPipelineStatusDefs(): PipelineStatusDef[] {
   return [
@@ -37,5 +37,5 @@ export function buildPipelineStatusDefs(): PipelineStatusDef[] {
     { key: "failed_timeout", label: "Failed (Timeout)", iconId: "watch" },
     { key: "cancelled", label: "Cancelled", iconId: "circle-slash" },
     { key: "completed", label: "Completed", iconId: "check" },
-  ];
+  ]
 }

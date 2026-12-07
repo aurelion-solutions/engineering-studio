@@ -21,21 +21,21 @@
  * shared test harness shims that module away, and pulling it in here
  * would force every fetcher test to grow a fake EventEmitter.
  */
-export type ReachabilityState = "unknown" | "reachable" | "unreachable";
+export type ReachabilityState = "unknown" | "reachable" | "unreachable"
 
-export type ReachabilityListener = (state: ReachabilityState) => void;
+export type ReachabilityListener = (state: ReachabilityState) => void
 
 export interface ReachabilitySubscription {
-  dispose(): void;
+  dispose(): void
 }
 
 class BackplaneReachabilityMonitor {
-  private state: ReachabilityState = "unknown";
-  private listeners: ReachabilityListener[] = [];
+  private state: ReachabilityState = "unknown"
+  private listeners: ReachabilityListener[] = []
 
   /** Last observed state. */
   get current(): ReachabilityState {
-    return this.state;
+    return this.state
   }
 
   /**
@@ -46,40 +46,40 @@ class BackplaneReachabilityMonitor {
    * pushed straight into `context.subscriptions` from `extension.ts`.
    */
   onDidChange(listener: ReachabilityListener): ReachabilitySubscription {
-    this.listeners.push(listener);
+    this.listeners.push(listener)
     return {
       dispose: () => {
-        const i = this.listeners.indexOf(listener);
+        const i = this.listeners.indexOf(listener)
         if (i >= 0) {
-          this.listeners.splice(i, 1);
+          this.listeners.splice(i, 1)
         }
       },
-    };
+    }
   }
 
   markReachable(): void {
-    this.transition("reachable");
+    this.transition("reachable")
   }
 
   markUnreachable(): void {
-    this.transition("unreachable");
+    this.transition("unreachable")
   }
 
   private transition(next: ReachabilityState): void {
     if (this.state === next) {
-      return;
+      return
     }
-    this.state = next;
+    this.state = next
     for (const listener of this.listeners.slice()) {
-      listener(next);
+      listener(next)
     }
   }
 
   /** Reset to the "unknown" sentinel — test-only helper. */
   resetForTests(): void {
-    this.state = "unknown";
-    this.listeners = [];
+    this.state = "unknown"
+    this.listeners = []
   }
 }
 
-export const backplaneReachability = new BackplaneReachabilityMonitor();
+export const backplaneReachability = new BackplaneReachabilityMonitor()

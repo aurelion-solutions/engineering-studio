@@ -1,12 +1,12 @@
-import * as vscode from "vscode";
+import * as vscode from "vscode"
 
 export interface StatusBarControllerOptions {
-  readonly onClickCommand: string;
+  readonly onClickCommand: string
 }
 
 export interface StatusBarState {
-  readonly total: number;
-  readonly unreachable: boolean;
+  readonly total: number
+  readonly unreachable: boolean
 }
 
 /**
@@ -25,23 +25,20 @@ export interface StatusBarState {
  * `disposed` guard.
  */
 export class StatusBarController implements vscode.Disposable {
-  private readonly item: vscode.StatusBarItem;
-  private disposed = false;
-  private lastState: StatusBarState = { total: 0, unreachable: false };
+  private readonly item: vscode.StatusBarItem
+  private disposed = false
+  private lastState: StatusBarState = { total: 0, unreachable: false }
   // Tracks whether the user is currently looking at the Aurelion
   // activity container (any of our tree views is visible). When false
   // the item is hidden regardless of data state so the footer doesn't
   // pollute the workbench while the user is in another extension.
-  private activityActive = false;
+  private activityActive = false
 
   constructor(options: StatusBarControllerOptions) {
-    this.item = vscode.window.createStatusBarItem(
-      vscode.StatusBarAlignment.Left,
-      100,
-    );
+    this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100)
     // item.name is shown in the status bar context-menu as "Hide 'Aurelion connectors'"
-    this.item.name = "Aurelion connectors";
-    this.item.command = options.onClickCommand;
+    this.item.name = "Aurelion connectors"
+    this.item.command = options.onClickCommand
     // Item starts hidden; first update() call from the onDidChangeState subscription
     // will show it when data is available.
   }
@@ -60,8 +57,8 @@ export class StatusBarController implements vscode.Disposable {
    * in `StatusBarState` (C-3 from architecture-guardian review).
    */
   update(state: StatusBarState): void {
-    this.lastState = state;
-    this.render();
+    this.lastState = state
+    this.render()
   }
 
   /**
@@ -72,42 +69,40 @@ export class StatusBarController implements vscode.Disposable {
    */
   setActivityActive(active: boolean): void {
     if (this.activityActive === active) {
-      return;
+      return
     }
-    this.activityActive = active;
-    this.render();
+    this.activityActive = active
+    this.render()
   }
 
   private render(): void {
     if (this.disposed) {
-      return;
+      return
     }
     if (!this.activityActive) {
-      this.item.hide();
-      return;
+      this.item.hide()
+      return
     }
-    const { total, unreachable } = this.lastState;
+    const { total, unreachable } = this.lastState
 
     if (unreachable) {
-      this.item.text = "$(warning) Aurelion backplane unreachable";
-      this.item.backgroundColor = new vscode.ThemeColor(
-        "statusBarItem.warningBackground",
-      );
-      this.item.tooltip = "Backplane unreachable — click to open Applications view";
-      this.item.show();
-      return;
+      this.item.text = "$(warning) Aurelion backplane unreachable"
+      this.item.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground")
+      this.item.tooltip = "Backplane unreachable — click to open Applications view"
+      this.item.show()
+      return
     }
 
     if (total === 0) {
-      this.item.hide();
-      return;
+      this.item.hide()
+      return
     }
 
     // Normal state: show app count
-    this.item.text = `$(plug) ${total} app${total === 1 ? "" : "s"}`;
-    this.item.backgroundColor = undefined;
-    this.item.tooltip = `${total} application${total === 1 ? "" : "s"} loaded`;
-    this.item.show();
+    this.item.text = `$(plug) ${total} app${total === 1 ? "" : "s"}`
+    this.item.backgroundColor = undefined
+    this.item.tooltip = `${total} application${total === 1 ? "" : "s"} loaded`
+    this.item.show()
   }
 
   /**
@@ -118,9 +113,9 @@ export class StatusBarController implements vscode.Disposable {
    */
   dispose(): void {
     if (this.disposed) {
-      return;
+      return
     }
-    this.disposed = true;
-    this.item.dispose();
+    this.disposed = true
+    this.item.dispose()
   }
 }

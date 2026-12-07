@@ -1,7 +1,7 @@
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
-import { buildEventsRows, eventsColumns, eventsTitle } from "../eventsListRenderer";
-import type { PlatformEventEntry } from "../../../api/types";
+import assert from "node:assert/strict"
+import { describe, it } from "node:test"
+import type { PlatformEventEntry } from "../../../api/types"
+import { buildEventsRows, eventsColumns, eventsTitle } from "../eventsListRenderer"
 
 function makeEvent(eventType: string, ts: string): PlatformEventEntry {
   return {
@@ -18,7 +18,7 @@ function makeEvent(eventType: string, ts: string): PlatformEventEntry {
     target_kind: null,
     target_id: null,
     schema_version: "1",
-  };
+  }
 }
 
 describe("buildEventsRows", () => {
@@ -28,43 +28,44 @@ describe("buildEventsRows", () => {
     makeEvent("audit.user.login", "2024-06-01T09:00:00Z"),
     makeEvent("inventory.account.updated", "2024-06-01T08:00:00Z"),
     makeEvent("access_apply.task.done", "2024-06-01T07:00:00Z"),
-  ];
+  ]
 
   it("filters to only inventory domain events", () => {
-    const rows = buildEventsRows("inventory", events);
-    assert.equal(rows.length, 2, "Should have 2 inventory events");
+    const rows = buildEventsRows("inventory", events)
+    assert.equal(rows.length, 2, "Should have 2 inventory events")
     assert.ok(
       rows.every((r) => {
-        const typeCell = r.cells.find((c) => c.value.startsWith("inventory."));
-        return typeCell !== undefined;
+        const typeCell = r.cells.find((c) => c.value.startsWith("inventory."))
+        return typeCell !== undefined
       }),
       "All rows should be inventory events",
-    );
-  });
+    )
+  })
 
   it("filters to only capabilities domain events", () => {
-    const rows = buildEventsRows("capabilities", events);
-    assert.equal(rows.length, 2, "Should have 2 capability events");
-  });
+    const rows = buildEventsRows("capabilities", events)
+    assert.equal(rows.length, 2, "Should have 2 capability events")
+  })
 
   it("rows are sorted newest-first", () => {
-    const rows = buildEventsRows("inventory", events);
-    assert.ok(
-      rows[0].cells[0].value >= rows[1].cells[0].value,
-      "Rows should be newest-first",
-    );
-  });
-});
+    const rows = buildEventsRows("inventory", events)
+    assert.ok(rows[0].cells[0].value >= rows[1].cells[0].value, "Rows should be newest-first")
+  })
+})
 
 describe("eventsColumns", () => {
   it("returns column headers", () => {
-    assert.ok(eventsColumns().length > 0);
-  });
-});
+    assert.ok(eventsColumns().length > 0)
+  })
+})
 
 describe("eventsTitle", () => {
   it("includes domain in title", () => {
-    const title = eventsTitle({ kind: "events", ctxKey: "inventory", domain: "inventory" });
-    assert.ok(title.includes("inventory"));
-  });
-});
+    const title = eventsTitle({
+      kind: "events",
+      ctxKey: "inventory",
+      domain: "inventory",
+    })
+    assert.ok(title.includes("inventory"))
+  })
+})

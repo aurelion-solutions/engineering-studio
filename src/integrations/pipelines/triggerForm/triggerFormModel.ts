@@ -5,41 +5,35 @@
 
 export type ParseArgsResult =
   | { ok: true; value: Record<string, unknown> }
-  | { ok: false; error: string };
+  | { ok: false; error: string }
 
-export type ValidatePipelineNameResult =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ValidatePipelineNameResult = { ok: true } | { ok: false; error: string }
 
 /**
  * Parse and validate a raw JSON string as pipeline args.
  * Accepts only JSON objects (not arrays, null, primitives).
  */
 export function parseArgsJson(text: string): ParseArgsResult {
-  const trimmed = text.trim();
+  const trimmed = text.trim()
   if (trimmed === "") {
-    return { ok: false, error: "Args must not be empty. Use {} for no args." };
+    return { ok: false, error: "Args must not be empty. Use {} for no args." }
   }
 
-  let parsed: unknown;
+  let parsed: unknown
   try {
-    parsed = JSON.parse(trimmed);
+    parsed = JSON.parse(trimmed)
   } catch (e) {
-    return { ok: false, error: String(e) };
+    return { ok: false, error: String(e) }
   }
 
-  if (
-    parsed === null ||
-    typeof parsed !== "object" ||
-    Array.isArray(parsed)
-  ) {
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
       ok: false,
-      error: "Args must be a JSON object, e.g. {} or {\"key\": \"value\"}.",
-    };
+      error: 'Args must be a JSON object, e.g. {} or {"key": "value"}.',
+    }
   }
 
-  return { ok: true, value: parsed as Record<string, unknown> };
+  return { ok: true, value: parsed as Record<string, unknown> }
 }
 
 /**
@@ -50,10 +44,10 @@ export function validatePipelineName(
   known: ReadonlyArray<string>,
 ): ValidatePipelineNameResult {
   if (name.trim() === "") {
-    return { ok: false, error: "Pipeline name must not be empty." };
+    return { ok: false, error: "Pipeline name must not be empty." }
   }
   if (!known.includes(name)) {
-    return { ok: false, error: `Pipeline "${name}" is not in the known list.` };
+    return { ok: false, error: `Pipeline "${name}" is not in the known list.` }
   }
-  return { ok: true };
+  return { ok: true }
 }

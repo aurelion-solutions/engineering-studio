@@ -17,12 +17,12 @@ export function computeNextNewestTs(
   order: "asc" | "desc",
 ): string | undefined {
   if (batch.length === 0) {
-    return currentNewestTs;
+    return currentNewestTs
   }
   if (order === "desc") {
     // Seed path: DESC response → first element is newest
-    return batch[0].timestamp;
+    return batch[0].timestamp
   }
   // Incremental path: ASC response → last element is newest
-  return batch[batch.length - 1].timestamp;
+  return batch[batch.length - 1].timestamp
 }

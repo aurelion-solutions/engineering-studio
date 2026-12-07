@@ -13,27 +13,27 @@
  * Timestamp is UTC (D1).
  */
 
-import type { LogBufferEvent } from "../../api/types";
-import { levelPrefixFor } from "./levelMap";
-import { formatParticipantChain } from "./formatLogCard";
+import type { LogBufferEvent } from "../../api/types"
+import { formatParticipantChain } from "./formatLogCard"
+import { levelPrefixFor } from "./levelMap"
 
-const INVALID_TIMESTAMP = "--:--:--.---";
+const INVALID_TIMESTAMP = "--:--:--.---"
 
 /** Replace control characters [\r\n\t] with a single space to keep log lines single-line. */
 function oneLine(s: string): string {
-  return s.replace(/[\r\n\t]/g, " ");
+  return s.replace(/[\r\n\t]/g, " ")
 }
 
 function formatUtcTimestamp(iso: string): string {
-  const d = new Date(iso);
+  const d = new Date(iso)
   if (Number.isNaN(d.getTime())) {
-    return INVALID_TIMESTAMP;
+    return INVALID_TIMESTAMP
   }
-  const HH = String(d.getUTCHours()).padStart(2, "0");
-  const MM = String(d.getUTCMinutes()).padStart(2, "0");
-  const SS = String(d.getUTCSeconds()).padStart(2, "0");
-  const ms = String(d.getUTCMilliseconds()).padStart(3, "0");
-  return `${HH}:${MM}:${SS}.${ms}`;
+  const HH = String(d.getUTCHours()).padStart(2, "0")
+  const MM = String(d.getUTCMinutes()).padStart(2, "0")
+  const SS = String(d.getUTCSeconds()).padStart(2, "0")
+  const ms = String(d.getUTCMilliseconds()).padStart(3, "0")
+  return `${HH}:${MM}:${SS}.${ms}`
 }
 
 /**
@@ -50,11 +50,11 @@ function formatUtcTimestamp(iso: string): string {
  *   - created_at     → same as timestamp
  */
 export function buildSyntheticLogEvent(partial: {
-  level: string;
-  timestamp: string;
-  message: string;
+  level: string
+  timestamp: string
+  message: string
 }): LogBufferEvent {
-  const syntheticId = `synthetic:${partial.timestamp}`;
+  const syntheticId = `synthetic:${partial.timestamp}`
   return {
     id: syntheticId,
     event_id: syntheticId,
@@ -72,7 +72,7 @@ export function buildSyntheticLogEvent(partial: {
     target_type: "system",
     target_id: "engineering-studio",
     created_at: partial.timestamp,
-  };
+  }
 }
 
 /**
@@ -89,23 +89,23 @@ export function buildSyntheticLogEvent(partial: {
  * line3: "" (visual separator between events in the ring buffer)
  */
 export function formatLogLine(ev: LogBufferEvent): string[] {
-  const prefix = levelPrefixFor(ev.level);
-  const ts = formatUtcTimestamp(ev.timestamp);
+  const prefix = levelPrefixFor(ev.level)
+  const ts = formatUtcTimestamp(ev.timestamp)
 
   // line 1
-  const title = oneLine(ev.message);
-  const line1 = `[${prefix}] ${ts} ${title}`;
+  const title = oneLine(ev.message)
+  const line1 = `[${prefix}] ${ts} ${title}`
 
   // correlation_id
-  const corrRaw = (ev.correlation_id ?? "").trim();
-  const corrOrDash = corrRaw.length > 0 ? corrRaw : "—";
+  const corrRaw = (ev.correlation_id ?? "").trim()
+  const corrOrDash = corrRaw.length > 0 ? corrRaw : "—"
 
   // participant chain
-  const chainRaw = oneLine(formatParticipantChain(ev));
-  const chainOrDash = chainRaw.trim().length > 0 ? chainRaw : "—";
+  const chainRaw = oneLine(formatParticipantChain(ev))
+  const chainOrDash = chainRaw.trim().length > 0 ? chainRaw : "—"
 
   // line 2 — exactly 8 spaces indent, two spaces between kv pairs
-  const line2 = `        correlation_id=${corrOrDash}  participants: ${chainOrDash}`;
+  const line2 = `        correlation_id=${corrOrDash}  participants: ${chainOrDash}`
 
-  return [line1, line2, ""];
+  return [line1, line2, ""]
 }

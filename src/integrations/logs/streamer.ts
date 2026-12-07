@@ -1,32 +1,29 @@
-import * as vscode from "vscode";
-import {
-  fetchLogBufferEvents,
-  type FetchLogBufferParams,
-} from "../../api/platformClient";
-import type { LogBufferEvent } from "../../api/types";
-import { formatLogLine, buildSyntheticLogEvent } from "./formatLogLine";
-import type { LogDocumentContentProvider } from "./contentProvider";
-import { computeNextNewestTs } from "./streamerUtils";
+import type * as vscode from "vscode"
+import { type FetchLogBufferParams, fetchLogBufferEvents } from "../../api/platformClient"
+import type { LogBufferEvent } from "../../api/types"
+import type { LogDocumentContentProvider } from "./contentProvider"
+import { buildSyntheticLogEvent, formatLogLine } from "./formatLogLine"
+import { computeNextNewestTs } from "./streamerUtils"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type AppEntry = {
-  appId: string;
-  appName: string;
-  newestTs: string | undefined;
-  enabled: boolean;
-  consecutiveFailures: number;
-};
+  appId: string
+  appName: string
+  newestTs: string | undefined
+  enabled: boolean
+  consecutiveFailures: number
+}
 
-type FetchFn = (params: FetchLogBufferParams) => Promise<LogBufferEvent[]>;
+type FetchFn = (params: FetchLogBufferParams) => Promise<LogBufferEvent[]>
 
 type LogStreamerOptions = {
-  provider: LogDocumentContentProvider;
-  extensionChannel: vscode.LogOutputChannel;
-  pollMsProvider: () => number;
+  provider: LogDocumentContentProvider
+  extensionChannel: vscode.LogOutputChannel
+  pollMsProvider: () => number
   /** Dependency injection for tests. Defaults to the real fetchLogBufferEvents. */
-  fetch?: FetchFn;
-};
+  fetch?: FetchFn
+}
 
 // ─── LogStreamer ──────────────────────────────────────────────────────────────
 
@@ -42,26 +39,26 @@ type LogStreamerOptions = {
  *   dispose()             — idempotent teardown
  */
 export class LogStreamer implements vscode.Disposable {
-  private readonly entries = new Map<string, AppEntry>();
-  private timer: ReturnType<typeof setInterval> | undefined;
-  private inFlight = false;
-  private disposed = false; // G7: flag to guard tickImpl after dispose
-  private readonly fetchFn: FetchFn;
+  private readonly entries = new Map<string, AppEntry>()
+  private timer: ReturnType<typeof setInterval> | undefined
+  private inFlight = false
+  private disposed = false // G7: flag to guard tickImpl after dispose
+  private readonly fetchFn: FetchFn
 
   constructor(private readonly opts: LogStreamerOptions) {
-    this.fetchFn = opts.fetch ?? fetchLogBufferEvents;
+    this.fetchFn = opts.fetch ?? fetchLogBufferEvents
   }
 
   // ─── Public API ─────────────────────────────────────────────────────────────
 
   enable(app: { id: string; name: string }): void {
     if (this.disposed) {
-      return;
+      return
     }
 
-    const existing = this.entries.get(app.id);
+    const existing = this.entries.get(app.id)
     if (existing !== undefined) {
-      existing.enabled = true;
+      existing.enabled = true
     } else {
       this.entries.set(app.id, {
         appId: app.id,
@@ -69,26 +66,26 @@ export class LogStreamer implements vscode.Disposable {
         newestTs: undefined,
         enabled: true,
         consecutiveFailures: 0,
-      });
+      })
     }
 
-    this.ensureTimerRunning();
+    this.ensureTimerRunning()
 
     // G6: fire an immediate tick so seed history appears instantly (not after first pollMs delay)
     // inFlight guard in tickImpl ensures idempotency
-    void this.tickImpl();
+    void this.tickImpl()
   }
 
   disable(appId: string): void {
-    const entry = this.entries.get(appId);
+    const entry = this.entries.get(appId)
     if (entry !== undefined) {
-      entry.enabled = false;
+      entry.enabled = false
     }
-    this.stopTimerIfIdle();
+    this.stopTimerIfIdle()
   }
 
   isEnabled(appId: string): boolean {
-    return this.entries.get(appId)?.enabled ?? false;
+    return this.entries.get(appId)?.enabled ?? false
   }
 
   /**
@@ -97,13 +94,13 @@ export class LogStreamer implements vscode.Disposable {
    */
   restartTick(): void {
     if (this.disposed) {
-      return;
+      return
     }
     if (this.timer !== undefined) {
-      clearInterval(this.timer);
-      this.timer = undefined;
+      clearInterval(this.timer)
+      this.timer = undefined
     }
-    this.ensureTimerRunning();
+    this.ensureTimerRunning()
   }
 
   /**
@@ -113,7 +110,7 @@ export class LogStreamer implements vscode.Disposable {
    */
   resetAllNewestTs(): void {
     for (const entry of this.entries.values()) {
-      entry.newestTs = undefined;
+      entry.newestTs = undefined
     }
   }
 
@@ -123,70 +120,70 @@ export class LogStreamer implements vscode.Disposable {
    */
   dispose(): void {
     if (this.disposed) {
-      return;
+      return
     }
-    this.disposed = true;
+    this.disposed = true
     if (this.timer !== undefined) {
-      clearInterval(this.timer);
-      this.timer = undefined;
+      clearInterval(this.timer)
+      this.timer = undefined
     }
-    this.entries.clear();
+    this.entries.clear()
   }
 
   // ─── Private helpers ─────────────────────────────────────────────────────────
 
   private ensureTimerRunning(): void {
     if (this.timer !== undefined) {
-      return;
+      return
     }
-    const hasEnabled = [...this.entries.values()].some((e) => e.enabled);
+    const hasEnabled = [...this.entries.values()].some((e) => e.enabled)
     if (!hasEnabled) {
-      return;
+      return
     }
-    const pollMs = Math.max(500, this.opts.pollMsProvider());
+    const pollMs = Math.max(500, this.opts.pollMsProvider())
     this.timer = setInterval(() => {
-      void this.tickImpl();
-    }, pollMs);
+      void this.tickImpl()
+    }, pollMs)
   }
 
   private stopTimerIfIdle(): void {
-    const hasEnabled = [...this.entries.values()].some((e) => e.enabled);
+    const hasEnabled = [...this.entries.values()].some((e) => e.enabled)
     if (!hasEnabled && this.timer !== undefined) {
-      clearInterval(this.timer);
-      this.timer = undefined;
+      clearInterval(this.timer)
+      this.timer = undefined
     }
   }
 
   private async tickImpl(): Promise<void> {
     // G7: early-return if disposed
     if (this.disposed) {
-      return;
+      return
     }
     // Single shared inFlight guard prevents overlapping ticks
     if (this.inFlight) {
-      return;
+      return
     }
-    this.inFlight = true;
+    this.inFlight = true
 
     try {
       // Snapshot enabled entries to avoid mutation during async iteration
-      const snapshot = [...this.entries.values()].filter((e) => e.enabled);
+      const snapshot = [...this.entries.values()].filter((e) => e.enabled)
       for (const entry of snapshot) {
         // G7: check disposed before each per-app poll
         if (this.disposed) {
-          break;
+          break
         }
-        await this.pollOne(entry);
+        await this.pollOne(entry)
       }
     } finally {
-      this.inFlight = false;
+      this.inFlight = false
     }
   }
 
   private async pollOne(entry: AppEntry): Promise<void> {
     // G7: early-return if disposed
     if (this.disposed) {
-      return;
+      return
     }
 
     try {
@@ -197,32 +194,32 @@ export class LogStreamer implements vscode.Disposable {
           targetId: entry.appId,
           order: "desc",
           limit: 50,
-        });
+        })
 
         if (seedBatch.length === 0) {
           // G5: empty seed — set time-based cursor so next tick uses incremental path.
           // Without this the poller would loop in seed mode forever (newestTs stays undefined).
-          entry.newestTs = new Date().toISOString();
+          entry.newestTs = new Date().toISOString()
         } else {
           // Reverse to chronological order (ASC) before feeding to buffer
-          const chronological = [...seedBatch].reverse();
+          const chronological = [...seedBatch].reverse()
           for (const ev of chronological) {
-            this.opts.provider.append(entry.appId, formatLogLine(ev));
+            this.opts.provider.append(entry.appId, formatLogLine(ev))
           }
-          entry.newestTs = computeNextNewestTs(undefined, seedBatch, "desc");
+          entry.newestTs = computeNextNewestTs(undefined, seedBatch, "desc")
         }
 
         if (entry.consecutiveFailures > 0) {
-          const ts = new Date().toISOString();
+          const ts = new Date().toISOString()
           const recoveryLines = formatLogLine(
             buildSyntheticLogEvent({
               level: "info",
               timestamp: ts,
               message: "Log stream recovered",
             }),
-          );
-          this.opts.provider.append(entry.appId, recoveryLines);
-          entry.consecutiveFailures = 0;
+          )
+          this.opts.provider.append(entry.appId, recoveryLines)
+          entry.consecutiveFailures = 0
         }
       } else {
         // ─── Incremental path ─────────────────────────────────────────────────
@@ -232,37 +229,37 @@ export class LogStreamer implements vscode.Disposable {
           order: "asc",
           fromTs: entry.newestTs,
           limit: 200,
-        });
+        })
 
         if (batch.length > 0) {
           for (const ev of batch) {
-            this.opts.provider.append(entry.appId, formatLogLine(ev));
+            this.opts.provider.append(entry.appId, formatLogLine(ev))
           }
-          entry.newestTs = computeNextNewestTs(entry.newestTs, batch, "asc");
+          entry.newestTs = computeNextNewestTs(entry.newestTs, batch, "asc")
         }
 
         if (entry.consecutiveFailures > 0) {
-          const ts = new Date().toISOString();
+          const ts = new Date().toISOString()
           const recoveryLines = formatLogLine(
             buildSyntheticLogEvent({
               level: "info",
               timestamp: ts,
               message: "Log stream recovered",
             }),
-          );
-          this.opts.provider.append(entry.appId, recoveryLines);
-          entry.consecutiveFailures = 0;
+          )
+          this.opts.provider.append(entry.appId, recoveryLines)
+          entry.consecutiveFailures = 0
         }
       }
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = e instanceof Error ? e.message : String(e)
       if (entry.consecutiveFailures === 0) {
         // Only log on first failure in a series to avoid flooding extension-channel
         this.opts.extensionChannel.error(
           `Log stream unreachable for "${entry.appName}" (${entry.appId}): ${msg}`,
-        );
+        )
       }
-      entry.consecutiveFailures += 1;
+      entry.consecutiveFailures += 1
     }
   }
 }

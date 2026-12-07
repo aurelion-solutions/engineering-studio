@@ -1,26 +1,24 @@
-import type { LogBufferEvent } from "../../api/types";
+import type { LogBufferEvent } from "../../api/types"
 
-const CONNECTOR_COMMAND_PREFIX = "connector.command.";
+const CONNECTOR_COMMAND_PREFIX = "connector.command."
 
 function stringField(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const s = value.trim();
-  return s.length > 0 ? s : null;
+  if (typeof value !== "string") return null
+  const s = value.trim()
+  return s.length > 0 ? s : null
 }
 
-function payloadCommandSubtype(
-  payload: Record<string, unknown>,
-): string | null {
+function payloadCommandSubtype(payload: Record<string, unknown>): string | null {
   return (
     stringField(payload.operation) ??
     stringField(payload.list_key) ??
     stringField(payload.dataset_type) ??
     null
-  );
+  )
 }
 
 function humanizeToken(raw: string): string {
-  return raw.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  return raw.replace(/_/g, " ").replace(/\s+/g, " ").trim()
 }
 
 const COMMAND_VERB: Record<string, string> = {
@@ -30,19 +28,18 @@ const COMMAND_VERB: Record<string, string> = {
   enqueued: "Command enqueued",
   published: "Command published",
   sent: "Command sent",
-};
+}
 
 export function connectorCommandDisplayTitle(
   eventType: string,
   payload: Record<string, unknown>,
 ): string | null {
-  if (!eventType.startsWith(CONNECTOR_COMMAND_PREFIX)) return null;
-  const verbKey = eventType.slice(CONNECTOR_COMMAND_PREFIX.length);
-  const verb =
-    COMMAND_VERB[verbKey] ?? `Command · ${humanizeToken(verbKey)}`;
-  const sub = payloadCommandSubtype(payload);
-  if (sub) return `${verb} · ${humanizeToken(sub)}`;
-  return verb;
+  if (!eventType.startsWith(CONNECTOR_COMMAND_PREFIX)) return null
+  const verbKey = eventType.slice(CONNECTOR_COMMAND_PREFIX.length)
+  const verb = COMMAND_VERB[verbKey] ?? `Command · ${humanizeToken(verbKey)}`
+  const sub = payloadCommandSubtype(payload)
+  if (sub) return `${verb} · ${humanizeToken(sub)}`
+  return verb
 }
 
 export function formatIntegrationWhen(iso: string): string {
@@ -50,12 +47,12 @@ export function formatIntegrationWhen(iso: string): string {
     return new Date(iso).toLocaleString(undefined, {
       dateStyle: "medium",
       timeStyle: "medium",
-    });
+    })
   } catch {
-    return iso;
+    return iso
   }
 }
 
 export function logEventPrimaryLine(ev: LogBufferEvent): string {
-  return ev.message;
+  return ev.message
 }

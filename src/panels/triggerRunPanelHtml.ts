@@ -108,5 +108,5 @@ export function renderTriggerRunPanelHtml(
   <div id="error"></div>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
-</html>`;
+</html>`
 }

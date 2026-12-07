@@ -130,5 +130,5 @@ export function renderInferencePanelHtml(
   <div id="footer"></div>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
-</html>`;
+</html>`
 }

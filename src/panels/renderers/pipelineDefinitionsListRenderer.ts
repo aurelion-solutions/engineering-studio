@@ -3,11 +3,11 @@
  * Pure module — no `vscode` import, no wall-clock calls, deterministic output.
  */
 
-import type { PipelineSummaryFromApi } from "../../api/types";
-import type { PanelRow } from "../types";
+import type { PipelineSummaryFromApi } from "../../api/types"
+import type { PanelRow } from "../types"
 
 export function pipelineDefinitionsColumns(): string[] {
-  return ["Name", "Version", "Triggers", "Steps"];
+  return ["Name", "Version", "Triggers", "Steps"]
 }
 
 /**
@@ -18,29 +18,27 @@ export function pipelineDefinitionsColumns(): string[] {
  * - 2+ triggers → comma-joined type list
  */
 function triggerSummary(def: PipelineSummaryFromApi): string {
-  const { triggers } = def;
+  const { triggers } = def
   if (triggers.length === 0) {
-    return "";
+    return ""
   }
   if (triggers.length === 1) {
-    const t = triggers[0];
+    const t = triggers[0]
     if (typeof t.routing_key === "string" && t.routing_key.length > 0) {
-      return t.routing_key;
+      return t.routing_key
     }
     if (typeof t.cron === "string" && t.cron.length > 0) {
-      return t.cron;
+      return t.cron
     }
     if (typeof t.every === "string" && t.every.length > 0) {
-      return t.every;
+      return t.every
     }
-    return t.type;
+    return t.type
   }
-  return triggers.map((t) => t.type).join(", ");
+  return triggers.map((t) => t.type).join(", ")
 }
 
-export function buildPipelineDefinitionsRows(
-  defs: PipelineSummaryFromApi[],
-): PanelRow[] {
+export function buildPipelineDefinitionsRows(defs: PipelineSummaryFromApi[]): PanelRow[] {
   return defs.map((def) => ({
     id: def.name,
     cells: [
@@ -50,5 +48,5 @@ export function buildPipelineDefinitionsRows(
       { kind: "text" as const, value: String(def.step_count) },
     ],
     meta: { clickable: "1" },
-  }));
+  }))
 }

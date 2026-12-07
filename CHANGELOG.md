@@ -4,6 +4,52 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Added
+
+- Connectors view: **Registered** and **Agent packages** groups; **Add agent package…** uploads a package, **Remove package…** removes one.
+- **Install agent…** on an application (context menu, and in its panel's Connection section when its connector can install): sends the install and reports the outcome, with the steps in the extension log.
+- **Estate** view: VMs, hosts and network devices found that no application is made of. **Make system…** on one makes the application of it and opens its panel with the hosts filled in.
+- **Connectors view.** Lists every registered connector
+  (`GET /api/v0/connector-instances`) with its kind, tags and online state.
+  **Edit tags…** replaces a connector's tags, **Remove connector…** deletes its
+  registration after a confirmation.
+- **Connection block of a system.** The application panel's **Connection**
+  section is a form of every field its connector announces (`GET
+  /api/v0/applications/{id}/target`): open fields edited in place, a secret
+  typed hidden — left empty it is kept, **Clear** clears it. **Save
+  connection** sends the whole block (`PUT`) and marks each field the
+  backplane or the form refuses.
+- **Add application… / Delete application….** The Applications view title
+  adds an application (name, code — offered from the name — and connector
+  tags); an application's context menu deletes it after a confirmation and
+  closes its panel.
+
+### Changed
+
+- **Failures read as one short sentence.** Trees, toasts and panels say
+  "Couldn't reach the backplane.", show the backplane's `detail` for a 4xx,
+  and never show a 5xx body or a raw error; the full error goes to the
+  "Aurelion · Extension" log. HTTP failures are a typed `BackplaneHttpError`
+  (`src/api/errors.ts`, with `describeFailure`).
+- `ConnectorInstanceFromApi` matches the backplane: it gains `kind`,
+  `software`, `operations` and `every_instance`, and `last_seen_at` is `null`
+  until the first heartbeat (the application panel shows `never`).
+
+### Removed
+
+- The unused `connectorInstancesMapper` and `connectorIcon` helpers under
+  `integrations/applications/`, and the unused `isConnectorNode` guard.
+
+- **Linting and formatting moved from ESLint to Biome 2.** `biome.jsonc`
+  replaces `eslint.config.mjs`; `pnpm run lint` verifies, `pnpm run lint:fix`
+  formats and applies the safe fixes. Formatting is now enforced (2-space
+  indent, 100 columns, double quotes, no semicolons, sorted imports), so every
+  source file is reformatted. `console` remains an error — log through the
+  extension's output channel. Dead `eslint-disable` comments are gone; the ones
+  that covered a real diagnostic are now `biome-ignore` with a stated reason.
+
 ## [0.10.0] - 2026-05-19
 
 ### Changed

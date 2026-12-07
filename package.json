@@ -5,7 +5,7 @@
   "version": "0.10.0",
   "publisher": "aurelion",
   "license": "Apache-2.0",
-  "icon": "media/logo.svg",
+  "icon": "media/logo.png",
   "galleryBanner": {
     "color": "#0f172a",
     "theme": "dark"
@@ -41,6 +41,18 @@
           "id": "aurelion.engineeringStudio.applicationsView",
           "name": "Applications",
           "icon": "$(plug)",
+          "contextualTitle": "Aurelion"
+        },
+        {
+          "id": "aurelion.engineeringStudio.connectorsView",
+          "name": "Connectors",
+          "icon": "$(plug)",
+          "contextualTitle": "Aurelion"
+        },
+        {
+          "id": "aurelion.engineeringStudio.estateView",
+          "name": "Estate",
+          "icon": "$(server-environment)",
           "contextualTitle": "Aurelion"
         },
         {
@@ -96,7 +108,11 @@
     "viewsWelcome": [
       {
         "view": "aurelion.engineeringStudio.applicationsView",
-        "contents": "No applications loaded.\n[Refresh applications](command:aurelion.refreshApplications)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
+        "contents": "No applications loaded.\n[Add application](command:aurelion.createApplication)\n[Refresh applications](command:aurelion.refreshApplications)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
+      },
+      {
+        "view": "aurelion.engineeringStudio.connectorsView",
+        "contents": "No connectors registered.\n[Refresh connectors](command:aurelion.refreshConnectors)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
       },
       {
         "view": "aurelion.engineeringStudio.inventoryView",
@@ -240,13 +256,88 @@
         "command": "aurelion.triggerPipelineRun",
         "title": "Aurelion: Trigger pipeline run...",
         "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.refreshConnectors",
+        "title": "Aurelion: Refresh connectors",
+        "icon": "$(refresh)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.editConnectorTags",
+        "title": "Edit tags…",
+        "icon": "$(tag)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.removeConnector",
+        "title": "Remove connector…",
+        "icon": "$(trash)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.createApplication",
+        "title": "Aurelion: Add application…",
+        "icon": "$(add)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.deleteApplication",
+        "title": "Delete application…",
+        "icon": "$(trash)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.refreshEstate",
+        "title": "Aurelion: Refresh estate",
+        "icon": "$(refresh)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.makeSystem",
+        "title": "Make system…",
+        "icon": "$(add)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.addConnectorPackage",
+        "title": "Aurelion: Add agent package…",
+        "icon": "$(cloud-upload)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.removeConnectorPackage",
+        "title": "Remove package…",
+        "icon": "$(trash)",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.installAgent",
+        "title": "Install agent…",
+        "icon": "$(desktop-download)",
+        "category": "Aurelion"
       }
     ],
     "menus": {
       "view/title": [
         {
+          "command": "aurelion.addConnectorPackage",
+          "when": "view == aurelion.engineeringStudio.connectorsView",
+          "group": "navigation"
+        },
+        {
+          "command": "aurelion.createApplication",
+          "when": "view == aurelion.engineeringStudio.applicationsView",
+          "group": "navigation"
+        },
+        {
           "command": "aurelion.refreshApplications",
           "when": "view == aurelion.engineeringStudio.applicationsView",
+          "group": "navigation"
+        },
+        {
+          "command": "aurelion.refreshConnectors",
+          "when": "view == aurelion.engineeringStudio.connectorsView",
           "group": "navigation"
         },
         {
@@ -278,6 +369,11 @@
           "command": "aurelion.refreshCartridges",
           "when": "view == aurelion.engineeringStudio.cartridgesView",
           "group": "navigation"
+        },
+        {
+          "command": "aurelion.refreshEstate",
+          "when": "view == aurelion.engineeringStudio.estateView",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -305,6 +401,46 @@
           "command": "aurelion.triggerPipelineRun",
           "when": "view == aurelion.engineeringStudio.pipelinesView && viewItem == aurelion.pipelineDefinitions",
           "group": "2_open@1"
+        },
+        {
+          "command": "aurelion.editConnectorTags",
+          "when": "view == aurelion.engineeringStudio.connectorsView && viewItem == aurelion.connector",
+          "group": "inline@1"
+        },
+        {
+          "command": "aurelion.editConnectorTags",
+          "when": "view == aurelion.engineeringStudio.connectorsView && viewItem == aurelion.connector",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "aurelion.removeConnector",
+          "when": "view == aurelion.engineeringStudio.connectorsView && viewItem == aurelion.connector",
+          "group": "9_remove@1"
+        },
+        {
+          "command": "aurelion.deleteApplication",
+          "when": "view == aurelion.engineeringStudio.applicationsView && viewItem == aurelion.application",
+          "group": "9_remove@1"
+        },
+        {
+          "command": "aurelion.makeSystem",
+          "when": "view == aurelion.engineeringStudio.estateView && viewItem == aurelion.discovered",
+          "group": "inline@1"
+        },
+        {
+          "command": "aurelion.makeSystem",
+          "when": "view == aurelion.engineeringStudio.estateView && viewItem == aurelion.discovered",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "aurelion.removeConnectorPackage",
+          "when": "view == aurelion.engineeringStudio.connectorsView && viewItem == aurelion.connectorPackage",
+          "group": "9_remove@1"
+        },
+        {
+          "command": "aurelion.installAgent",
+          "when": "view == aurelion.engineeringStudio.applicationsView && viewItem == aurelion.application",
+          "group": "1_edit@2"
         }
       ],
       "commandPalette": [
@@ -326,6 +462,30 @@
         },
         {
           "command": "aurelion.triggerPipelineRun",
+          "when": "false"
+        },
+        {
+          "command": "aurelion.editConnectorTags",
+          "when": "false"
+        },
+        {
+          "command": "aurelion.removeConnector",
+          "when": "false"
+        },
+        {
+          "command": "aurelion.deleteApplication",
+          "when": "false"
+        },
+        {
+          "command": "aurelion.makeSystem",
+          "when": "false"
+        },
+        {
+          "command": "aurelion.removeConnectorPackage",
+          "when": "false"
+        },
+        {
+          "command": "aurelion.installAgent",
           "when": "false"
         }
       ]
@@ -372,20 +532,20 @@
     "vscode:prepublish": "pnpm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "lint": "node --disable-warning=DEP0040 ./node_modules/eslint/bin/eslint.js src",
+    "lint": "biome check",
     "package": "node --disable-warning=DEP0040 ./node_modules/@vscode/vsce/vsce package",
     "pretest": "pnpm run compile",
-    "test": "node --test \"out/__tests__/*.test.js\" \"out/integrations/__tests__/*.test.js\" \"out/integrations/logs/__tests__/*.test.js\" \"out/integrations/statusBar/__tests__/*.test.js\" \"out/integrations/commands/__tests__/*.test.js\" \"out/panels/__tests__/*.test.js\" \"out/panels/renderers/__tests__/*.test.js\" \"out/integrations/events/__tests__/*.test.js\" \"out/integrations/logsLevels/__tests__/*.test.js\" \"out/integrations/inventory/__tests__/*.test.js\" \"out/integrations/accessAnalysis/__tests__/*.test.js\" \"out/integrations/llm/__tests__/*.test.js\" \"out/api/__tests__/*.test.js\" \"out/integrations/lake/__tests__/*.test.js\" \"out/integrations/pipelines/__tests__/*.test.js\" \"out/integrations/pipelines/triggerForm/__tests__/*.test.js\" \"out/integrations/pipelines/schema/__tests__/*.test.js\""
+    "test": "node --test \"out/__tests__/*.test.js\" \"out/integrations/__tests__/*.test.js\" \"out/integrations/logs/__tests__/*.test.js\" \"out/integrations/statusBar/__tests__/*.test.js\" \"out/integrations/commands/__tests__/*.test.js\" \"out/panels/__tests__/*.test.js\" \"out/panels/renderers/__tests__/*.test.js\" \"out/integrations/events/__tests__/*.test.js\" \"out/integrations/logsLevels/__tests__/*.test.js\" \"out/integrations/inventory/__tests__/*.test.js\" \"out/integrations/accessAnalysis/__tests__/*.test.js\" \"out/integrations/llm/__tests__/*.test.js\" \"out/api/__tests__/*.test.js\" \"out/integrations/lake/__tests__/*.test.js\" \"out/integrations/connectors/__tests__/*.test.js\" \"out/integrations/applications/__tests__/*.test.js\" \"out/integrations/pipelines/__tests__/*.test.js\" \"out/integrations/pipelines/triggerForm/__tests__/*.test.js\" \"out/integrations/pipelines/schema/__tests__/*.test.js\"",
+    "lint:fix": "biome check --write",
+    "format": "biome format --write"
   },
   "packageManager": "pnpm@10.33.0+sha512.10568bb4a6afb58c9eb3630da90cc9516417abebd3fabbe6739f0ae795728da1491e9db5a544c76ad8eb7570f5c4bb3d6c637b2cb41bfdcdb47fa823c8649319",
   "devDependencies": {
-    "@eslint/js": "^9.39.0",
+    "@biomejs/biome": "^2.5.11",
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.90.0",
     "@vscode/vsce": "^3.6.0",
-    "eslint": "^9.39.0",
-    "typescript": "~5.9.0",
-    "typescript-eslint": "^8.58.0"
+    "typescript": "~5.9.0"
   },
   "repository": {
     "type": "git",

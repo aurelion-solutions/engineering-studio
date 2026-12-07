@@ -1,11 +1,11 @@
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
+import assert from "node:assert/strict"
+import { describe, it } from "node:test"
+import type { LLMExecutionProfileFromApi, LLMModelFromApi } from "../../../api/types"
 import {
-  llmModelColumns,
-  buildLlmModelRows,
   buildLlmModelProfilesSection,
-} from "../llmModelRenderer";
-import type { LLMModelFromApi, LLMExecutionProfileFromApi } from "../../../api/types";
+  buildLlmModelRows,
+  llmModelColumns,
+} from "../llmModelRenderer"
 
 function makeModel(overrides: Partial<LLMModelFromApi> = {}): LLMModelFromApi {
   return {
@@ -24,7 +24,7 @@ function makeModel(overrides: Partial<LLMModelFromApi> = {}): LLMModelFromApi {
     created_at: "2024-01-01T00:00:00Z",
     updated_at: "2024-01-01T00:00:00Z",
     ...overrides,
-  };
+  }
 }
 
 function makeProfile(
@@ -38,49 +38,48 @@ function makeProfile(
     created_at: "2024-01-01T00:00:00Z",
     updated_at: "2024-01-01T00:00:00Z",
     ...overrides,
-  };
+  }
 }
 
 describe("llmModelColumns", () => {
   it('returns ["Field", "Value"]', () => {
-    assert.deepStrictEqual(llmModelColumns(), ["Field", "Value"]);
-  });
-});
+    assert.deepStrictEqual(llmModelColumns(), ["Field", "Value"])
+  })
+})
 
 describe("buildLlmModelRows", () => {
   it("covers all 14 fields", () => {
-    const model = makeModel();
-    const rows = buildLlmModelRows(model);
-    assert.strictEqual(rows.length, 14, "Expected 14 rows for 14 model fields");
-  });
+    const model = makeModel()
+    const rows = buildLlmModelRows(model)
+    assert.strictEqual(rows.length, 14, "Expected 14 rows for 14 model fields")
+  })
 
   it("each row has two cells: kv key + text value", () => {
-    const rows = buildLlmModelRows(makeModel());
+    const rows = buildLlmModelRows(makeModel())
     for (const row of rows) {
-      assert.strictEqual(row.cells.length, 2);
-      assert.strictEqual(row.cells[0].kind, "kv");
-      assert.strictEqual(row.cells[1].kind, "text");
+      assert.strictEqual(row.cells.length, 2)
+      assert.strictEqual(row.cells[0].kind, "kv")
+      assert.strictEqual(row.cells[1].kind, "text")
     }
-  });
+  })
 
   it('default_params {} serializes as "{}" and does not throw', () => {
-    const model = makeModel({ default_params: {} });
-    const rows = buildLlmModelRows(model);
-    const paramsRow = rows.find((r) => r.id === "kv-default_params");
-    assert.ok(paramsRow, "default_params row must exist");
-    assert.strictEqual(paramsRow.cells[1].value, "{}");
-  });
+    const model = makeModel({ default_params: {} })
+    const rows = buildLlmModelRows(model)
+    const paramsRow = rows.find((r) => r.id === "kv-default_params")
+    assert.ok(paramsRow, "default_params row must exist")
+    assert.strictEqual(paramsRow.cells[1].value, "{}")
+  })
 
   it("default_params with values serializes correctly", () => {
-    const model = makeModel({ default_params: { temperature: 0.5, top_p: 0.9 } });
-    const rows = buildLlmModelRows(model);
-    const paramsRow = rows.find((r) => r.id === "kv-default_params");
-    assert.ok(paramsRow);
-    assert.strictEqual(
-      paramsRow.cells[1].value,
-      JSON.stringify({ temperature: 0.5, top_p: 0.9 }),
-    );
-  });
+    const model = makeModel({
+      default_params: { temperature: 0.5, top_p: 0.9 },
+    })
+    const rows = buildLlmModelRows(model)
+    const paramsRow = rows.find((r) => r.id === "kv-default_params")
+    assert.ok(paramsRow)
+    assert.strictEqual(paramsRow.cells[1].value, JSON.stringify({ temperature: 0.5, top_p: 0.9 }))
+  })
 
   it("null optional fields render as empty string", () => {
     const model = makeModel({
@@ -91,8 +90,8 @@ describe("buildLlmModelRows", () => {
       context_window: null,
       max_total_tokens: null,
       secret_id: null,
-    });
-    const rows = buildLlmModelRows(model);
+    })
+    const rows = buildLlmModelRows(model)
     const nullableFields = [
       "description",
       "local_path",
@@ -101,56 +100,51 @@ describe("buildLlmModelRows", () => {
       "context_window",
       "max_total_tokens",
       "secret_id",
-    ];
+    ]
     for (const field of nullableFields) {
-      const row = rows.find((r) => r.id === `kv-${field}`);
-      assert.ok(row, `Row for ${field} must exist`);
-      assert.strictEqual(row.cells[1].value, "", `${field} null should render as ""`);
+      const row = rows.find((r) => r.id === `kv-${field}`)
+      assert.ok(row, `Row for ${field} must exist`)
+      assert.strictEqual(row.cells[1].value, "", `${field} null should render as ""`)
     }
-  });
+  })
 
   it("is_active renders as string 'true' or 'false'", () => {
     const activeRow = buildLlmModelRows(makeModel({ is_active: true })).find(
       (r) => r.id === "kv-is_active",
-    );
+    )
     const inactiveRow = buildLlmModelRows(makeModel({ is_active: false })).find(
       (r) => r.id === "kv-is_active",
-    );
-    assert.strictEqual(activeRow?.cells[1].value, "true");
-    assert.strictEqual(inactiveRow?.cells[1].value, "false");
-  });
-});
+    )
+    assert.strictEqual(activeRow?.cells[1].value, "true")
+    assert.strictEqual(inactiveRow?.cells[1].value, "false")
+  })
+})
 
 describe("buildLlmModelProfilesSection", () => {
   it("empty profiles → section with correct columns and empty rows", () => {
-    const section = buildLlmModelProfilesSection([]);
-    assert.strictEqual(section.title, "Execution Profiles");
-    assert.deepStrictEqual(section.columns, [
-      "id",
-      "name",
-      "param_overrides",
-      "created_at",
-    ]);
-    assert.strictEqual(section.rows.length, 0);
-  });
+    const section = buildLlmModelProfilesSection([])
+    assert.strictEqual(section.title, "Execution Profiles")
+    assert.deepStrictEqual(section.columns, ["id", "name", "param_overrides", "created_at"])
+    assert.strictEqual(section.rows.length, 0)
+  })
 
   it("two profiles → two rows", () => {
-    const p1 = makeProfile({ id: "p1", name: "Alpha" });
-    const p2 = makeProfile({ id: "p2", name: "Beta" });
-    const section = buildLlmModelProfilesSection([p1, p2]);
-    assert.strictEqual(section.rows.length, 2);
-  });
+    const p1 = makeProfile({ id: "p1", name: "Alpha" })
+    const p2 = makeProfile({ id: "p2", name: "Beta" })
+    const section = buildLlmModelProfilesSection([p1, p2])
+    assert.strictEqual(section.rows.length, 2)
+  })
 
   it("param_overrides is serialized as JSON string", () => {
-    const profile = makeProfile({ param_overrides: { temperature: 0.7 } });
-    const section = buildLlmModelProfilesSection([profile]);
-    const paramsCell = section.rows[0].cells[2];
-    assert.strictEqual(paramsCell.value, JSON.stringify({ temperature: 0.7 }));
-  });
+    const profile = makeProfile({ param_overrides: { temperature: 0.7 } })
+    const section = buildLlmModelProfilesSection([profile])
+    const paramsCell = section.rows[0].cells[2]
+    assert.strictEqual(paramsCell.value, JSON.stringify({ temperature: 0.7 }))
+  })
 
   it("row id is prefixed with 'profile-'", () => {
-    const profile = makeProfile({ id: "abc-123" });
-    const section = buildLlmModelProfilesSection([profile]);
-    assert.strictEqual(section.rows[0].id, "profile-abc-123");
-  });
-});
+    const profile = makeProfile({ id: "abc-123" })
+    const section = buildLlmModelProfilesSection([profile])
+    assert.strictEqual(section.rows[0].id, "profile-abc-123")
+  })
+})

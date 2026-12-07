@@ -3,13 +3,13 @@
  * No vscode import — unit-testable via `node --test`.
  */
 
-export const LOGS_SCHEME = "aurelion-logs";
+export const LOGS_SCHEME = "aurelion-logs"
 
 export type LogUriParts = {
-  scheme: string;
-  path: string;
-  query: string;
-};
+  scheme: string
+  path: string
+  query: string
+}
 
 /**
  * Converts an application name into a URL-safe slug for the URI path component.
@@ -24,33 +24,30 @@ export type LogUriParts = {
  */
 export function slugifyAppName(name: string | null | undefined): string {
   if (name == null || name.trim() === "") {
-    return "app";
+    return "app"
   }
-  let s = name.toLowerCase();
-  s = s.replace(/[^a-z0-9]+/g, "-");
-  s = s.replace(/^-+|-+$/g, "");
+  let s = name.toLowerCase()
+  s = s.replace(/[^a-z0-9]+/g, "-")
+  s = s.replace(/^-+|-+$/g, "")
   if (s === "") {
-    return "app";
+    return "app"
   }
   if (s.length > 64) {
-    s = s.slice(0, 64).replace(/-+$/, "");
+    s = s.slice(0, 64).replace(/-+$/, "")
   }
-  return s === "" ? "app" : s;
+  return s === "" ? "app" : s
 }
 
 /**
  * Builds the pure URI parts for a log document.
  * Path = /<slug>, query = id=<urlEncoded appId>.
  */
-export function buildLogUriParts(app: {
-  id: string;
-  name: string;
-}): LogUriParts {
+export function buildLogUriParts(app: { id: string; name: string }): LogUriParts {
   return {
     scheme: LOGS_SCHEME,
-    path: "/" + slugifyAppName(app.name),
-    query: "id=" + encodeURIComponent(app.id),
-  };
+    path: `/${slugifyAppName(app.name)}`,
+    query: `id=${encodeURIComponent(app.id)}`,
+  }
 }
 
 /**
@@ -58,7 +55,7 @@ export function buildLogUriParts(app: {
  * Returns undefined when the param is absent or empty.
  */
 export function parseAppIdFromQuery(query: string): string | undefined {
-  const params = new URLSearchParams(query);
-  const id = params.get("id");
-  return id != null && id.length > 0 ? id : undefined;
+  const params = new URLSearchParams(query)
+  const id = params.get("id")
+  return id != null && id.length > 0 ? id : undefined
 }

@@ -4,8 +4,8 @@
  */
 
 export class LiveSchemaCache {
-  private _live: unknown = undefined;
-  private _hasLive = false;
+  private _live: unknown = undefined
+  private _hasLive = false
 
   /**
    * Store the live schema returned by the kernel.
@@ -14,26 +14,24 @@ export class LiveSchemaCache {
    */
   setLive(schema: unknown): void {
     if (schema === undefined) {
-      throw new TypeError(
-        "LiveSchemaCache.setLive: schema must be defined",
-      );
+      throw new TypeError("LiveSchemaCache.setLive: schema must be defined")
     }
     if (schema === null) {
       throw new TypeError(
         "LiveSchemaCache.setLive: schema must not be null; call clearLive() to reset to bundled",
-      );
+      )
     }
-    this._live = schema;
-    this._hasLive = true;
+    this._live = schema
+    this._hasLive = true
   }
 
   clearLive(): void {
-    this._live = undefined;
-    this._hasLive = false;
+    this._live = undefined
+    this._hasLive = false
   }
 
   hasLive(): boolean {
-    return this._hasLive;
+    return this._hasLive
   }
 
   /**
@@ -41,6 +39,6 @@ export class LiveSchemaCache {
    * The caller guarantees that `bundled` is never mutated after passing it here.
    */
   getActiveSchema(bundled: unknown): unknown {
-    return this._hasLive ? this._live : bundled;
+    return this._hasLive ? this._live : bundled
   }
 }

@@ -6,7 +6,7 @@
  * Amendment C (Step 9), effective capacity is ~1666 events. Acceptable per spec.
  */
 
-export const BUFFER_CAP_LINES = 5000;
+export const BUFFER_CAP_LINES = 5000
 
 /**
  * Fixed-capacity ring buffer of log lines.
@@ -16,14 +16,14 @@ export const BUFFER_CAP_LINES = 5000;
  * Each element is pushed individually and counts toward the cap.
  */
 export class LogBuffer {
-  private readonly lines: string[] = [];
+  private readonly lines: string[] = []
 
   append(lines: readonly string[]): void {
     for (const line of lines) {
       if (this.lines.length >= BUFFER_CAP_LINES) {
-        this.lines.shift();
+        this.lines.shift()
       }
-      this.lines.push(line);
+      this.lines.push(line)
     }
   }
 
@@ -32,6 +32,6 @@ export class LogBuffer {
    * Empty buffer returns empty string.
    */
   render(): string {
-    return this.lines.join("\n");
+    return this.lines.join("\n")
   }
 }

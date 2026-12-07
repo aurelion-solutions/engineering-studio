@@ -3,27 +3,22 @@
  * Pure module — no `vscode` import. Tested via `node --test`.
  */
 
-import type {
-  CartridgeDetailFromApi,
-  CartridgeFileItemFromApi,
-} from "../../api/types";
-import type { EntityHeader, Section } from "../types";
+import type { CartridgeDetailFromApi, CartridgeFileItemFromApi } from "../../api/types"
+import type { EntityHeader, Section } from "../types"
 
-export function buildCartridgeEntityHeader(
-  detail: CartridgeDetailFromApi,
-): EntityHeader {
+export function buildCartridgeEntityHeader(detail: CartridgeDetailFromApi): EntityHeader {
   return {
     title: detail.id,
     fields: [
-      { label: "Root",     value: detail.root },
+      { label: "Root", value: detail.root },
       { label: "Pipelines", value: String(detail.pipeline_count), copy: false },
-      { label: "Policies",  value: String(detail.policy_count),   copy: false },
+      { label: "Policies", value: String(detail.policy_count), copy: false },
     ],
-  };
+  }
 }
 
 export function pipelinesSectionColumns(): string[] {
-  return ["File", "Path"];
+  return ["File", "Path"]
 }
 
 /**
@@ -35,7 +30,7 @@ export function pipelinesSectionColumns(): string[] {
  * isn't deducible from the filename alone.
  */
 function fileToPipelineName(file: string): string {
-  return file.replace(/\.ya?ml$/i, "");
+  return file.replace(/\.ya?ml$/i, "")
 }
 
 export function buildPipelinesSection(
@@ -60,7 +55,7 @@ export function buildPipelinesSection(
           ],
         },
       ],
-    };
+    }
   }
   return {
     title: "Pipelines",
@@ -75,12 +70,10 @@ export function buildPipelinesSection(
       ],
     })),
     meta: { clickable: "1", routingKey: "cartridgePipeline" },
-  };
+  }
 }
 
-export function buildPoliciesSection(
-  files: CartridgeFileItemFromApi[],
-): Section {
+export function buildPoliciesSection(files: CartridgeFileItemFromApi[]): Section {
   if (files.length === 0) {
     return {
       title: "Policies",
@@ -94,7 +87,7 @@ export function buildPoliciesSection(
           ],
         },
       ],
-    };
+    }
   }
   return {
     title: "Policies",
@@ -106,5 +99,5 @@ export function buildPoliciesSection(
         { kind: "text" as const, value: f.path },
       ],
     })),
-  };
+  }
 }

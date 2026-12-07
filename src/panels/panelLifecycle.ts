@@ -1,24 +1,24 @@
-import * as vscode from "vscode";
+import * as vscode from "vscode"
 
-let preferredColumn: vscode.ViewColumn | undefined;
-let currentPreviewPanel: vscode.WebviewPanel | undefined;
+let preferredColumn: vscode.ViewColumn | undefined
+let currentPreviewPanel: vscode.WebviewPanel | undefined
 
 export function getAurelionColumn(): vscode.ViewColumn {
-  return preferredColumn ?? vscode.ViewColumn.Beside;
+  return preferredColumn ?? vscode.ViewColumn.Beside
 }
 
 export function rememberAurelionColumn(column: vscode.ViewColumn | undefined): void {
   if (column === undefined) {
-    return;
+    return
   }
   if (column === vscode.ViewColumn.Active || column === vscode.ViewColumn.Beside) {
-    return;
+    return
   }
-  preferredColumn = column;
+  preferredColumn = column
 }
 
 export function resetAurelionColumn(): void {
-  preferredColumn = undefined;
+  preferredColumn = undefined
 }
 
 /**
@@ -27,12 +27,12 @@ export function resetAurelionColumn(): void {
  * Auto-clears tracking when the panel disposes.
  */
 export function markPanelAsPreview(panel: vscode.WebviewPanel): void {
-  currentPreviewPanel = panel;
+  currentPreviewPanel = panel
   panel.onDidDispose(() => {
     if (currentPreviewPanel === panel) {
-      currentPreviewPanel = undefined;
+      currentPreviewPanel = undefined
     }
-  });
+  })
 }
 
 /**
@@ -41,7 +41,7 @@ export function markPanelAsPreview(panel: vscode.WebviewPanel): void {
  * the new preview.
  */
 export function releaseCurrentPreview(): void {
-  currentPreviewPanel = undefined;
+  currentPreviewPanel = undefined
 }
 
 /**
@@ -53,10 +53,10 @@ export function releaseCurrentPreview(): void {
  */
 export function handleDrillDownFrom(fromPanel: vscode.WebviewPanel | undefined): void {
   if (fromPanel !== undefined && currentPreviewPanel === fromPanel) {
-    releaseCurrentPreview();
-    return;
+    releaseCurrentPreview()
+    return
   }
-  closeCurrentPreviewIfUnpinned();
+  closeCurrentPreviewIfUnpinned()
 }
 
 /**
@@ -64,56 +64,56 @@ export function handleDrillDownFrom(fromPanel: vscode.WebviewPanel | undefined):
  * pinned it natively, leave it alone and just stop tracking.
  */
 export function closeCurrentPreviewIfUnpinned(): void {
-  const panel = currentPreviewPanel;
+  const panel = currentPreviewPanel
   if (panel === undefined) {
-    return;
+    return
   }
-  currentPreviewPanel = undefined;
+  currentPreviewPanel = undefined
 
   if (_isPanelTabPinned(panel)) {
-    return;
+    return
   }
   try {
-    panel.dispose();
+    panel.dispose()
   } catch {
     // panel may already be disposed — ignore
   }
 }
 
 function _isPanelTabPinned(panel: vscode.WebviewPanel): boolean {
-  const tabGroups = vscode.window.tabGroups;
+  const tabGroups = vscode.window.tabGroups
   if (tabGroups === undefined) {
-    return false;
+    return false
   }
-  const TabInputWebview = vscode.TabInputWebview;
+  const TabInputWebview = vscode.TabInputWebview
   if (TabInputWebview === undefined) {
-    return false;
+    return false
   }
 
   for (const group of tabGroups.all) {
     for (const tab of group.tabs) {
-      const input = tab.input;
+      const input = tab.input
       if (!(input instanceof TabInputWebview)) {
-        continue;
+        continue
       }
       if (tab.label !== panel.title) {
-        continue;
+        continue
       }
       if (_viewTypeMatches(input.viewType, panel.viewType)) {
-        return tab.isPinned;
+        return tab.isPinned
       }
     }
   }
-  return false;
+  return false
 }
 
 function _viewTypeMatches(tabViewType: string | undefined, panelViewType: string): boolean {
   if (tabViewType === undefined || tabViewType.length === 0) {
-    return false;
+    return false
   }
   return (
     tabViewType === panelViewType ||
     tabViewType.endsWith(`-${panelViewType}`) ||
     tabViewType.endsWith(`:${panelViewType}`)
-  );
+  )
 }

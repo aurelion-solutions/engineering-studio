@@ -470,6 +470,7 @@
   const theadRow = document.querySelector('#thead tr');
   const tbodyEl = document.getElementById('rows');
   const extraSectionsEl = document.getElementById('extra-sections');
+  const appTargetEl = document.getElementById('app-target');
   const preDagExtraEl = document.getElementById('pre-dag-extra');
   const filterBar = document.getElementById('filter-bar');
   const filterInputsEl = document.getElementById('filter-inputs');
@@ -1257,6 +1258,163 @@
 
   // ── Message handler ──────────────────────────────────────────────────────────
 
+  // ── Connection block form (Application panel) ────────────────────────────
+  // Open fields are edited in place; a secret is never shown: an empty
+  // box keeps it, Clear marks it to be cleared. The text goes back as
+  // typed — the extension parses it against the connector's fields.
+  let targetForm = null;
+
+  function renderAppTarget(form) {
+    targetForm = null;
+    if (!appTargetEl) { return; }
+    appTargetEl.innerHTML = '';
+    if (!form) { appTargetEl.style.display = 'none'; return; }
+    appTargetEl.style.display = 'block';
+
+    const head = document.createElement('div');
+    head.className = 'target-head';
+    const title = document.createElement('span');
+    title.className = 'extra-section-title-text';
+    title.textContent = form.kind ? 'Connection (' + form.kind + ')' : 'Connection';
+    head.appendChild(title);
+    const status = document.createElement('span');
+    status.className = 'target-status';
+    head.appendChild(status);
+    if (form.canInstall) {
+      const installBtn = document.createElement('button');
+      installBtn.className = 'target-install';
+      installBtn.textContent = 'Install agent…';
+      installBtn.title = 'Install the agent on this machine, through its connector, with the connection saved.';
+      installBtn.addEventListener('click', function () {
+        vscode.postMessage({ type: 'install-agent', appId: form.appId });
+      });
+      head.appendChild(installBtn);
+    }
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'target-save';
+    saveBtn.textContent = 'Save connection';
+    saveBtn.disabled = true;
+    head.appendChild(saveBtn);
+    appTargetEl.appendChild(head);
+
+    if (form.problem) {
+      const p = document.createElement('div');
+      p.className = 'target-problem';
+      p.textContent = form.problem;
+      appTargetEl.appendChild(p);
+      saveBtn.style.display = 'none';
+      return;
+    }
+    if (!form.fields || form.fields.length === 0) {
+      const p = document.createElement('div');
+      p.className = 'target-problem';
+      p.textContent = 'Its connector needs no connection fields.';
+      appTargetEl.appendChild(p);
+      saveBtn.style.display = 'none';
+      return;
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'target-grid';
+    const controls = {};
+    form.fields.forEach(function (f) {
+      const label = document.createElement('label');
+      label.className = 'target-label';
+      label.textContent = f.name + (f.required ? ' *' : '');
+      if (f.secret) {
+        const tag = document.createElement('span');
+        tag.className = 'target-secret-tag';
+        tag.textContent = 'secret';
+        label.appendChild(tag);
+      }
+      grid.appendChild(label);
+
+      const cell = document.createElement('div');
+      cell.className = 'target-cell';
+      const c = { field: f, clear: false };
+      if (f.type === 'boolean' && !f.secret) {
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = !!f.checked;
+        box.addEventListener('change', markDirty);
+        c.box = box;
+        cell.appendChild(box);
+      } else {
+        const input = document.createElement('input');
+        input.className = 'target-input';
+        input.type = f.secret ? 'password' : 'text';
+        input.value = f.text || '';
+        input.autocomplete = 'off';
+        input.spellcheck = false;
+        if (f.secret) {
+          input.placeholder = f.set ? 'set — leave empty to keep' : (f.required ? 'required' : 'not set');
+        } else if (f.type === 'list') {
+          input.placeholder = 'comma-separated';
+        } else if (f.type === 'integer') {
+          input.placeholder = 'number';
+        }
+        input.addEventListener('input', markDirty);
+        c.input = input;
+        cell.appendChild(input);
+        if (f.secret && f.set && !f.required) {
+          const clearBtn = document.createElement('button');
+          clearBtn.className = 'target-clear';
+          clearBtn.textContent = 'Clear';
+          clearBtn.title = 'Clear this secret on save';
+          clearBtn.addEventListener('click', function () {
+            c.clear = !c.clear;
+            clearBtn.classList.toggle('active', c.clear);
+            input.placeholder = c.clear ? 'will be cleared' : 'set — leave empty to keep';
+            markDirty();
+          });
+          cell.appendChild(clearBtn);
+        }
+      }
+      const err = document.createElement('div');
+      err.className = 'target-error';
+      c.error = err;
+      cell.appendChild(err);
+      grid.appendChild(cell);
+      controls[f.name] = c;
+    });
+    appTargetEl.appendChild(grid);
+
+    function isDirty() {
+      return Object.keys(controls).some(function (name) {
+        const c = controls[name];
+        if (c.box) { return c.box.checked !== !!c.field.checked; }
+        if (c.field.secret) { return c.input.value !== '' || c.clear; }
+        return c.input.value !== (c.field.text || '');
+      });
+    }
+    function markDirty() {
+      saveBtn.disabled = !isDirty();
+      status.textContent = '';
+    }
+    saveBtn.addEventListener('click', function () {
+      const inputs = {};
+      Object.keys(controls).forEach(function (name) {
+        const c = controls[name];
+        c.error.textContent = '';
+        if (c.box) { inputs[name] = { checked: c.box.checked }; }
+        else { inputs[name] = { text: c.input.value, clear: c.clear }; }
+      });
+      saveBtn.disabled = true;
+      status.textContent = 'Saving…';
+      vscode.postMessage({ type: 'target-save', appId: form.appId, inputs: inputs });
+    });
+    targetForm = { controls: controls, status: status, saveBtn: saveBtn };
+  }
+
+  function showTargetErrors(errors, message) {
+    if (!targetForm) { return; }
+    Object.keys(targetForm.controls).forEach(function (name) {
+      targetForm.controls[name].error.textContent = errors[name] || '';
+    });
+    targetForm.status.textContent = message || 'Fix the marked fields.';
+    targetForm.saveBtn.disabled = false;
+  }
+
   window.addEventListener('message', function (event) {
     const msg = event.data;
 
@@ -1296,6 +1454,11 @@
     if (msg.type === 'loading') {
       setStatus('Loading…', 'loading');
       tableEl.style.display = 'none';
+      return;
+    }
+
+    if (msg.type === 'target-errors') {
+      showTargetErrors(msg.errors || {}, msg.message || '');
       return;
     }
 
@@ -1592,6 +1755,7 @@
         appBodyCreatedEl.textContent = '';
         appBodyUpdatedEl.textContent = '';
       }
+      renderAppTarget(msg.appTarget);
 
       // ── Edit config (legacy kv-table inputs for non-application panels) ──
       activeAppId = msg.editConfig ? msg.editConfig.appId : (msg.appHeader ? msg.appHeader.appId : undefined);

@@ -4,9 +4,10 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension that integrates
 
 ## Features
 
-- **Applications tree** (Aurelion activity bar): installed applications as root nodes (`GET /api/v0/applications`), each expandable to show **connector instances** with online/offline `ThemeIcon` state (`GET /api/v0/applications/{id}/matching-connector-instances`). Badge on the view header shows the offline count.
+- **Applications tree** (Aurelion activity bar): applications from `GET /api/v0/applications`; a click opens the application panel, which lists the connectors matching its tags. **Add application…** in the view title creates one, **Delete application…** in its context menu deletes it.
+- **Connectors tree**: every registered connector (`GET /api/v0/connector-instances`) with its kind, tags and online state. **Edit tags…** replaces its tags, **Remove connector…** deletes its registration.
 - **Log streaming**: `Aurelion: Show logs for application…` and `Aurelion: Toggle log streaming for application` commands open a native `OutputChannel` per app — searchable with `Cmd+F`, copy-pasteable, no webview overhead.
-- **Status bar**: shows `$(plug) N/M connectors online`; switches to `$(warning) Aurelion kernel unreachable` on failed refresh; click reveals the Applications view.
+- **Status bar**: shows `$(plug) N apps`; switches to `$(warning) Aurelion backplane unreachable` on failed refresh; click reveals the Applications view.
 - **Command Palette integration**: all actions (`Refresh applications`, `Show logs`, `Toggle log streaming`, `Focus application…`, `Reveal applications view`) are discoverable via `Cmd+Shift+P` → `Aurelion:`.
 - **Empty-state guidance**: when the Applications tree is empty, a welcome message with a **Refresh** link is shown inline, along with a hint to check `aurelion.engineeringStudio.apiBaseUrl` in Settings.
 
@@ -64,10 +65,13 @@ Useful together with debugging (below).
 ### Linting
 
 ```bash
-pnpm run lint
+pnpm run lint        # verify
+pnpm run lint:fix    # format + safe autofix + import order
 ```
 
-Uses [ESLint](https://eslint.org/) 9 with flat config (`eslint.config.mjs`) and [typescript-eslint](https://typescript-eslint.io/).
+Uses [Biome](https://biomejs.dev/) 2 (`biome.jsonc`) for formatting, linting and
+import sorting. `console` is an error here — log through the extension's own
+output channel instead.
 
 ### Run the extension (debug)
 
@@ -104,11 +108,8 @@ Publishing to the Marketplace requires a publisher account and the `publisher` f
 |------|---------|
 | `src/extension.ts` | Activation, tree view + status bar + log streamer wiring, settings listener |
 | `src/api/` | HTTP client and DTOs for Platform API entities |
-| `src/integrations/applicationsTree.ts` | `ApplicationsTreeDataProvider` — root app nodes + connector children |
-| `src/integrations/applicationsMapper.ts` | Pure mapper: API response → `AppNode` |
-| `src/integrations/connectorInstancesMapper.ts` | Pure mapper: API response → `ConnectorNode` |
-| `src/integrations/connectorIcon.ts` | Pure helper: online/offline `ThemeIcon` |
-| `src/integrations/format.ts` | Display strings (log titles, timestamps) |
+| `src/integrations/applications/` | `ApplicationsTreeDataProvider`, its mapper and display strings |
+| `src/integrations/connectors/` | `ConnectorsTreeDataProvider` and the pure helpers for its rows and tag input |
 | `src/integrations/logs/` | `LogChannelRegistry` + `LogStreamer` for per-app `OutputChannel` log streaming |
 | `src/integrations/statusBar/` | `StatusBarController` + `computeConnectorSummary` helper |
 | `src/integrations/commands/` | Type-guards (`guards.ts`) for context-menu command arguments |
@@ -118,7 +119,7 @@ Publishing to the Marketplace requires a publisher account and the `publisher` f
 | `LICENSE` | Apache License 2.0 text (packaged as `LICENSE.txt` in the `.vsix`) |
 | `pnpm-lock.yaml` | Locked dependency versions (commit to the repository) |
 | `tsconfig.json` | Strict TypeScript, `outDir`: `out` |
-| `eslint.config.mjs` | Lint rules for `src/**/*.ts` |
+| `biome.jsonc` | Formatter and lint rules |
 | `.vscodeignore` | Files excluded when packaging with `vsce` |
 | `../.vscode/` | Debug launch and tasks for this extension (monorepo root) |
 

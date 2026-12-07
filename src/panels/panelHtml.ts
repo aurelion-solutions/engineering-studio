@@ -4,16 +4,16 @@
  */
 
 export interface RenderPanelHtmlArgs {
-  nonce: string;
-  cspSource: string;
-  scriptUri: string;
-  cytoscapeUri: string;
-  dagreUri: string;
-  cytoscapeDagreUri: string;
+  nonce: string
+  cspSource: string
+  scriptUri: string
+  cytoscapeUri: string
+  dagreUri: string
+  cytoscapeDagreUri: string
 }
 
 export function renderPanelHtml(args: RenderPanelHtmlArgs): string {
-  const { cspSource, scriptUri, cytoscapeUri, dagreUri, cytoscapeDagreUri } = args;
+  const { cspSource, scriptUri, cytoscapeUri, dagreUri, cytoscapeDagreUri } = args
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -60,6 +60,25 @@ export function renderPanelHtml(args: RenderPanelHtmlArgs): string {
     .extra-section-collapsible[open] > summary::before { transform: rotate(90deg); }
     .extra-section-collapsible > summary:hover { background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.04)); }
     .extra-section-summary .extra-section-title-text { font-weight: 600; font-size: 0.9em; opacity: 0.85; }
+    #app-target { display: none; margin: 18px 0 8px; }
+    .target-head { display: flex; align-items: center; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--vscode-panel-border, #444); margin-bottom: 10px; }
+    .target-head .extra-section-title-text { flex: 1; font-size: 0.8em; opacity: 0.6; text-transform: uppercase; letter-spacing: 0.05em; font-weight: normal; }
+    .target-status { font-size: 0.85em; opacity: 0.8; }
+    .target-save { padding: 3px 12px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; border-radius: 3px; font-size: 0.9em; cursor: pointer; font-family: inherit; }
+    .target-save:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+    .target-save:disabled { opacity: 0.4; cursor: not-allowed; }
+    .target-install { padding: 3px 12px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: none; border-radius: 3px; font-size: 0.9em; cursor: pointer; font-family: inherit; }
+    .target-install:hover { background: var(--vscode-button-secondaryHoverBackground); }
+    .target-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; align-items: start; }
+    .target-label { padding-top: 4px; display: inline-flex; gap: 6px; align-items: center; }
+    .target-secret-tag { font-size: 0.75em; opacity: 0.6; border: 1px solid var(--vscode-panel-border, #555); border-radius: 3px; padding: 0 4px; }
+    .target-cell { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .target-input { flex: 1; min-width: 200px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; padding: 3px 6px; font-family: inherit; font-size: inherit; }
+    .target-clear { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: none; border-radius: 3px; padding: 3px 10px; cursor: pointer; font-family: inherit; font-size: 0.85em; }
+    .target-clear.active { background: var(--vscode-inputValidation-warningBackground, #6b4f00); }
+    .target-error { flex-basis: 100%; color: var(--vscode-errorForeground); font-size: 0.85em; }
+    .target-error:empty { display: none; }
+    .target-problem { opacity: 0.75; }
     .extra-section-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
     .extra-section-chip { display: inline-block; padding: 1px 7px; font-size: 0.72em; font-weight: 500; line-height: 1.4; border-radius: 9px; background: var(--vscode-badge-background, rgba(120,140,160,0.18)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); opacity: 0.85; letter-spacing: 0.01em; }
     .extra-section-pagination { display: flex; align-items: center; gap: 12px; padding: 10px 0 4px; }
@@ -353,11 +372,12 @@ export function renderPanelHtml(args: RenderPanelHtmlArgs): string {
     <pre id="dag-source" class="dag-source" style="display:none"></pre>
     <div id="dag-empty">No steps</div>
   </div>
+  <div id="app-target"></div>
   <div id="extra-sections"></div>
   <script src="${cytoscapeUri}"></script>
   <script src="${dagreUri}"></script>
   <script src="${cytoscapeDagreUri}"></script>
   <script src="${scriptUri}"></script>
 </body>
-</html>`;
+</html>`
 }

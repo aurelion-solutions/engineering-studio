@@ -16,7 +16,7 @@
  * @param hasTimer - whether a reconnectTimer handle is already held
  */
 export function shouldStartReconnect(wasZero: boolean, hasTimer: boolean): boolean {
-  return wasZero && !hasTimer;
+  return wasZero && !hasTimer
 }
 
 /**
@@ -26,5 +26,5 @@ export function shouldStartReconnect(wasZero: boolean, hasTimer: boolean): boole
  * @param hasTimer            - whether a reconnectTimer handle is held
  */
 export function shouldStopReconnect(consecutiveFailures: number, hasTimer: boolean): boolean {
-  return consecutiveFailures === 0 && hasTimer;
+  return consecutiveFailures === 0 && hasTimer
 }

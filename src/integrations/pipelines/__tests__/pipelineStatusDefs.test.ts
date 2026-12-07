@@ -2,9 +2,10 @@
  * Pure-logic tests for pipelineStatusDefs.ts.
  * No `vscode` import — runs via `node --test` without any stub.
  */
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
-import { buildPipelineStatusDefs, type PipelineStatusDef } from "../pipelineStatusDefs";
+
+import assert from "node:assert/strict"
+import { describe, it } from "node:test"
+import { buildPipelineStatusDefs, type PipelineStatusDef } from "../pipelineStatusDefs"
 
 const EXPECTED_ORDER = [
   "pending",
@@ -14,40 +15,40 @@ const EXPECTED_ORDER = [
   "failed_timeout",
   "cancelled",
   "completed",
-] as const;
+] as const
 
 describe("buildPipelineStatusDefs", () => {
   it("returns_seven_defs_in_declared_order", () => {
-    const defs = buildPipelineStatusDefs();
-    assert.equal(defs.length, 7);
-    const keys = defs.map((d) => d.key);
-    assert.deepEqual(keys, [...EXPECTED_ORDER]);
-  });
+    const defs = buildPipelineStatusDefs()
+    assert.equal(defs.length, 7)
+    const keys = defs.map((d) => d.key)
+    assert.deepEqual(keys, [...EXPECTED_ORDER])
+  })
 
   it("each_def_has_unique_non_empty_fields", () => {
-    const defs = buildPipelineStatusDefs();
-    const keys = (defs as PipelineStatusDef[]).map((d) => d.key);
-    const labels = (defs as PipelineStatusDef[]).map((d) => d.label);
-    const icons = (defs as PipelineStatusDef[]).map((d) => d.iconId);
+    const defs = buildPipelineStatusDefs()
+    const keys = (defs as PipelineStatusDef[]).map((d) => d.key)
+    const labels = (defs as PipelineStatusDef[]).map((d) => d.label)
+    const icons = (defs as PipelineStatusDef[]).map((d) => d.iconId)
 
     for (const def of defs as PipelineStatusDef[]) {
-      assert.ok(def.key.length > 0, `key is empty for def: ${JSON.stringify(def)}`);
-      assert.ok(def.label.length > 0, `label is empty for key: ${def.key}`);
-      assert.ok(def.iconId.length > 0, `iconId is empty for key: ${def.key}`);
+      assert.ok(def.key.length > 0, `key is empty for def: ${JSON.stringify(def)}`)
+      assert.ok(def.label.length > 0, `label is empty for key: ${def.key}`)
+      assert.ok(def.iconId.length > 0, `iconId is empty for key: ${def.key}`)
     }
 
-    assert.equal(new Set(keys).size, 7, "keys are not unique");
-    assert.equal(new Set(labels).size, 7, "labels are not unique");
-    assert.equal(new Set(icons).size, 7, "iconIds are not unique");
-  });
+    assert.equal(new Set(keys).size, 7, "keys are not unique")
+    assert.equal(new Set(labels).size, 7, "labels are not unique")
+    assert.equal(new Set(icons).size, 7, "iconIds are not unique")
+  })
 
   it("status_keys_match_orchestrator_enum", () => {
     // All 7 keys are real PipelineRunStatus enum values
     // (aurelion-kernel/src/platform/orchestrator/models.py:26–41).
     // `cancelling` is deliberately omitted — transient state surfaced under `running` in 25b.
     // `failed_timeout` is a real kernel enum value (models.py:40), not synthetic.
-    const defs = buildPipelineStatusDefs();
-    const keys = defs.map((d) => d.key);
+    const defs = buildPipelineStatusDefs()
+    const keys = defs.map((d) => d.key)
     assert.deepEqual(keys, [
       "pending",
       "running",
@@ -56,18 +57,18 @@ describe("buildPipelineStatusDefs", () => {
       "failed_timeout",
       "cancelled",
       "completed",
-    ]);
-  });
+    ])
+  })
 
   it("icons_use_codicon_ids", () => {
-    const defs = buildPipelineStatusDefs();
-    const codiconPattern = /^[a-z0-9~-]+$/;
+    const defs = buildPipelineStatusDefs()
+    const codiconPattern = /^[a-z0-9~-]+$/
     for (const def of defs as PipelineStatusDef[]) {
       assert.match(
         def.iconId,
         codiconPattern,
         `iconId "${def.iconId}" for key "${def.key}" does not match codicon pattern`,
-      );
+      )
     }
-  });
-});
+  })
+})

@@ -47,10 +47,7 @@
   },
   "$defs": {
     "trigger": {
-      "oneOf": [
-        { "$ref": "#/$defs/trigger_mq" },
-        { "$ref": "#/$defs/trigger_schedule" }
-      ]
+      "oneOf": [{ "$ref": "#/$defs/trigger_mq" }, { "$ref": "#/$defs/trigger_schedule" }]
     },
     "trigger_mq": {
       "type": "object",
@@ -107,10 +104,7 @@
       }
     },
     "step": {
-      "oneOf": [
-        { "$ref": "#/$defs/step_engine_call" },
-        { "$ref": "#/$defs/step_wait_for_event" }
-      ]
+      "oneOf": [{ "$ref": "#/$defs/step_engine_call" }, { "$ref": "#/$defs/step_wait_for_event" }]
     },
     "step_engine_call": {
       "type": "object",
@@ -166,7 +160,7 @@
         "event": {
           "type": "string",
           "minLength": 1,
-          "description": "Event type to wait for (routing key on aurelion.events)."
+          "description": "Event type to wait for (routing key on au.events)."
         },
         "match": {
           "type": "object",

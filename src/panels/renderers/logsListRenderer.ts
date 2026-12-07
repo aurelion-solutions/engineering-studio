@@ -3,23 +3,23 @@
  * Pure buildRows/title/columns — no vscode dep.
  */
 
-import type { PlatformLogEntry } from "../../api/types";
-import type { PanelOpenArgs, PanelRow } from "../types";
+import type { PlatformLogEntry } from "../../api/types"
+import type { PanelOpenArgs, PanelRow } from "../types"
 
 export function logsTitle(ctx: PanelOpenArgs): string {
   if (ctx.kind !== "logs") {
-    return "Logs";
+    return "Logs"
   }
-  return `Logs · ${ctx.minLevel}+`;
+  return `Logs · ${ctx.minLevel}+`
 }
 
 export function logsColumns(): string[] {
-  return ["Time", "Level", "Correlation ID", "Message"];
+  return ["Time", "Level", "Correlation ID", "Message"]
 }
 
 function formatTs(iso: string): string {
-  const m = /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(iso);
-  return m ? `UTC ${m[1]} ${m[2]}` : iso;
+  const m = /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(iso)
+  return m ? `UTC ${m[1]} ${m[2]}` : iso
 }
 
 export function buildLogsRows(logs: PlatformLogEntry[]): PanelRow[] {
@@ -35,7 +35,7 @@ export function buildLogsRows(logs: PlatformLogEntry[]): PanelRow[] {
         { kind: "text" as const, value: l.correlation_id },
         { kind: "text" as const, value: `${l.component}: ${l.message}` },
       ],
-    }));
+    }))
 }
 
 export const logsListRenderer = {
@@ -44,4 +44,4 @@ export const logsListRenderer = {
   columns: () => logsColumns(),
   buildRows: (data: PlatformLogEntry[]) => buildLogsRows(data),
   refreshSeconds: 5 as number | null,
-};
+}
