@@ -1,5 +1,6 @@
 import * as fs from "node:fs"
 import * as vscode from "vscode"
+import { BACKPLANE_SETTING } from "./api/backplanes"
 import { describeFailure } from "./api/errors"
 import {
   addConnectorPackage,
@@ -9,9 +10,11 @@ import {
   fetchLakeBatches,
   fetchLakeStatus,
   getApiBaseUrl,
+  getBackplanes,
   installAgent,
   removeConnectorInstance,
   removeConnectorPackage,
+  setAuth,
   setConnectorTags,
 } from "./api/platformClient"
 import { backplaneReachability } from "./api/reachability"
@@ -19,6 +22,12 @@ import type { ApplicationFromApi, ConnectorTaskFromApi } from "./api/types"
 import { AccessAnalysisTreeDataProvider } from "./integrations/accessAnalysis/tree"
 import { codeProblem, nameProblem, suggestCode } from "./integrations/applications/newApplication"
 import { ApplicationsTreeDataProvider } from "./integrations/applications/tree"
+import {
+  AUTH_PROVIDER_ID,
+  AurelionAuthProvider,
+  backplaneScope,
+} from "./integrations/auth/provider"
+import { BackplaneSwitcher } from "./integrations/backplaneSwitcher/controller"
 import { CartridgesTreeDataProvider } from "./integrations/cartridges/tree"
 import { isAppNode, isOpenDetailPanelArg, isOpenLogsArg } from "./integrations/commands/guards"
 import { parseTags } from "./integrations/connectors/connectorView"
@@ -234,6 +243,66 @@ export function activate(context: vscode.ExtensionContext): void {
     onClickCommand: "aurelion.focusApplicationsView",
   })
   context.subscriptions.push(statusBar)
+
+  const backplaneSwitcher = new BackplaneSwitcher()
+  context.subscriptions.push(backplaneSwitcher)
+
+  // ─── Signing in to the backplane ─────────────────────────────────────────────
+  const auth = new AurelionAuthProvider(context.secrets)
+  context.subscriptions.push(auth)
+  const signIn = async (): Promise<void> => {
+    const { current } = getBackplanes()
+    if (!current.issuer) {
+      void vscode.window.showWarningMessage(
+        `The backplane '${current.name}' has no issuer: add one to aurelion.engineeringStudio.backplane to sign in.`,
+      )
+      return
+    }
+    try {
+      await vscode.authentication.getSession(AUTH_PROVIDER_ID, [backplaneScope(current.name)], {
+        createIfNone: true,
+      })
+    } catch (e) {
+      void vscode.window.showErrorMessage(e instanceof Error ? e.message : String(e))
+    }
+  }
+  context.subscriptions.push(vscode.commands.registerCommand("aurelion.signIn", signIn))
+  let askingToSignIn = false
+  setAuth(
+    async () => {
+      try {
+        const { current } = getBackplanes()
+        if (!current.issuer) return undefined
+        const session = await vscode.authentication.getSession(
+          AUTH_PROVIDER_ID,
+          [backplaneScope(current.name)],
+          {
+            silent: true,
+          },
+        )
+        return session?.accessToken
+      } catch {
+        return undefined
+      }
+    },
+    () => {
+      if (askingToSignIn) return
+      askingToSignIn = true
+      const name = (() => {
+        try {
+          return getBackplanes().current.name
+        } catch {
+          return "the backplane"
+        }
+      })()
+      void vscode.window
+        .showWarningMessage(`${name} wants you to sign in.`, "Sign in")
+        .then((choice) => (choice === "Sign in" ? signIn() : undefined))
+        .then(() => {
+          askingToSignIn = false
+        })
+    },
+  )
 
   // The status bar reflects two pieces of state:
   //  - Application count (from the applications provider).
@@ -796,21 +865,29 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   )
 
+  // Everything that shows the backplane's data reads it again: after a
+  // switch of backplane, and after signing in or out.
+  const reloadFromBackplane = (): void => {
+    void applicationsProvider.refresh()
+    streamer.resetAllNewestTs()
+    streamer.restartTick()
+    detailPanels.refreshAll()
+    inferencePanels.notifyApiBaseChanged()
+    triggerRunPanels.notifyApiBaseChanged()
+    lakeProvider.refresh()
+    pipelinesProvider.refresh()
+    void cartridgesProvider.refresh()
+    void connectorsProvider.refresh()
+    void refreshLiveSchema()
+  }
+  context.subscriptions.push(auth.onDidChangeSessions(reloadFromBackplane))
+
   // ─── Config change listener ───────────────────────────────────────────────────
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("aurelion.engineeringStudio.apiBaseUrl")) {
-        void applicationsProvider.refresh()
-        streamer.resetAllNewestTs()
-        streamer.restartTick()
-        detailPanels.refreshAll()
-        inferencePanels.notifyApiBaseChanged()
-        triggerRunPanels.notifyApiBaseChanged()
-        lakeProvider.refresh()
-        pipelinesProvider.refresh()
-        void cartridgesProvider.refresh()
-        void connectorsProvider.refresh()
-        void refreshLiveSchema()
+      if (e.affectsConfiguration(BACKPLANE_SETTING)) {
+        backplaneSwitcher.update()
+        reloadFromBackplane()
       }
       if (e.affectsConfiguration("aurelion.engineeringStudio.logStreamPollMs")) {
         streamer.restartTick()

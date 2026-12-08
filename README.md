@@ -7,9 +7,10 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension that integrates
 - **Applications tree** (Aurelion activity bar): applications from `GET /api/v0/applications`; a click opens the application panel, which lists the connectors matching its tags. **Add application…** in the view title creates one, **Delete application…** in its context menu deletes it.
 - **Connectors tree**: every registered connector (`GET /api/v0/connector-instances`) with its kind, tags and online state. **Edit tags…** replaces its tags, **Remove connector…** deletes its registration.
 - **Log streaming**: `Aurelion: Show logs for application…` and `Aurelion: Toggle log streaming for application` commands open a native `OutputChannel` per app — searchable with `Cmd+F`, copy-pasteable, no webview overhead.
+- **Backplane switcher**: the status bar shows the backplane in use (`$(server-environment) lima`); a click, or `Aurelion: Switch backplane`, lists the backplanes in the settings and makes the chosen one current.
 - **Status bar**: shows `$(plug) N apps`; switches to `$(warning) Aurelion backplane unreachable` on failed refresh; click reveals the Applications view.
 - **Command Palette integration**: all actions (`Refresh applications`, `Show logs`, `Toggle log streaming`, `Focus application…`, `Reveal applications view`) are discoverable via `Cmd+Shift+P` → `Aurelion:`.
-- **Empty-state guidance**: when the Applications tree is empty, a welcome message with a **Refresh** link is shown inline, along with a hint to check `aurelion.engineeringStudio.apiBaseUrl` in Settings.
+- **Empty-state guidance**: when the Applications tree is empty, a welcome message with a **Refresh** link is shown inline, along with a hint to check `aurelion.engineeringStudio.backplane` in Settings.
 
 Not in scope yet: application edit modal, password-policy placeholders, and the JSON **Application configuration** editor block.
 
@@ -17,9 +18,31 @@ Not in scope yet: application edit modal, password-policy placeholders, and the 
 
 | ID | Default | Purpose |
 |----|---------|---------|
-| `aurelion.engineeringStudio.apiBaseUrl` | `http://localhost:8000` | Platform API root. Changing it triggers an immediate tree refresh. |
+| `aurelion.engineeringStudio.backplane` | `local` → `http://localhost:8000` | The backplanes Studio knows and the one in use (below). A switch refreshes every view. |
 | `aurelion.engineeringStudio.logStreamPollMs` | `2500` | Polling interval in milliseconds for the log stream. Minimum 500ms. |
 | `aurelion.engineeringStudio.refreshIntervalMs` | `0` | Auto-refresh interval for the Applications tree. `0` disables auto-refresh (manual only). Minimum effective value is 5000ms. |
+
+### Backplanes
+
+Each backplane has a name and the `url` of its API; `current_backplane` names the one in use:
+
+```json
+"aurelion.engineeringStudio.backplane": {
+  "current_backplane": "lima",
+  "backplanes": {
+    "local": { "url": "http://localhost:8000" },
+    "lima": { "url": "https://backplane.aurelion.test" }
+  }
+}
+```
+
+`issuer` is where a person signs in to that backplane (Glyph). Studio then calls the backplane with that person's token: the first call it refuses (401) asks to sign in, and **Aurelion: Sign in to backplane** does it at any time. The browser opens Glyph's sign-in page and comes back to VS Code; the session shows under Accounts and is kept in VS Code's secret storage, one per backplane, until its token expires or the backplane's `issuer` changes in the settings. A backplane without `issuer` is called without a token.
+
+```json
+"lima": { "url": "https://backplane.aurelion.test", "issuer": "https://glyph.aurelion.test" }
+```
+
+Every backplane is checked, not only the one in use. A `current_backplane` that names none of them, or a `url` that is not an http or https address, turns the status bar item red, and its tooltip says which field is wrong.
 
 ## Requirements
 

@@ -21,7 +21,9 @@ const vscodeMock = {
     getConfiguration: () => ({
       get: (_key: string, defaultValue: unknown) => {
         // Return our test API base URL instead of default
-        if (_key === "apiBaseUrl") return API_BASE
+        if (_key === "backplane") {
+          return { current_backplane: "test", backplanes: { test: { url: API_BASE } } }
+        }
         return defaultValue
       },
     }),

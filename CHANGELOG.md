@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **Backplane switcher.** The setting `aurelion.engineeringStudio.backplane` names several backplanes and the one in use (`current_backplane`); the status bar shows it, and a click or **Aurelion: Switch backplane** picks another.
+- **Signing in to a backplane.** A backplane's `issuer` (Glyph) is where a person signs in: the browser sign-in (authorization code with PKCE, client `studio`) comes back to VS Code, the session shows under Accounts, and every request carries its token. Sessions are kept one per backplane and dropped when the backplane's `issuer` changes. A 401 asks to sign in; **Aurelion: Sign in to backplane** signs in at any time.
 - Connectors view: **Registered** and **Agent packages** groups; **Add agent package…** uploads a package, **Remove package…** removes one.
 - **Install agent…** on an application (context menu, and in its panel's Connection section when its connector can install): sends the install and reports the outcome, with the steps in the extension log.
 - **Estate** view: VMs, hosts and network devices found that no application is made of. **Make system…** on one makes the application of it and opens its panel with the hosts filled in.
@@ -39,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Removed
 
+- The setting `aurelion.engineeringStudio.apiBaseUrl`: its address is now a backplane under `aurelion.engineeringStudio.backplane`.
 - The unused `connectorInstancesMapper` and `connectorIcon` helpers under
   `integrations/applications/`, and the unused `isConnectorNode` guard.
 

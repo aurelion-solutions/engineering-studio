@@ -1,4 +1,6 @@
 import * as vscode from "vscode"
+import type { Backplanes } from "./backplanes"
+import { DEFAULT_BACKPLANES, resolveBackplanes } from "./backplanes"
 import { BackplaneHttpError, BackplaneUnreachableError } from "./errors"
 import { backplaneReachability } from "./reachability"
 import type { SseParserOptions } from "./sseParser"
@@ -95,14 +97,39 @@ import type {
   WorkloadFromApi,
 } from "./types"
 
-export { BackplaneHttpError, BackplaneUnreachableError } from "./errors"
+export { BackplaneHttpError, BackplaneSettingsError, BackplaneUnreachableError } from "./errors"
 
+/** The backplanes in the settings; throws BackplaneSettingsError when they do not fit. */
+export function getBackplanes(): Backplanes {
+  return resolveBackplanes(
+    vscode.workspace
+      .getConfiguration("aurelion.engineeringStudio")
+      .get("backplane", DEFAULT_BACKPLANES),
+  )
+}
+
+/** The address of the backplane in use. */
 export function getApiBaseUrl(): string {
-  const raw = vscode.workspace
-    .getConfiguration("aurelion.engineeringStudio")
-    .get<string>("apiBaseUrl", "http://localhost:8000")
-    .trim()
-  return raw.replace(/\/$/, "")
+  return getBackplanes().current.url
+}
+
+/**
+ * Makes `name` the backplane in use, in the settings scope that already
+ * names one (workspace folder, workspace, then user), or the user's.
+ */
+export async function setCurrentBackplane(name: string): Promise<void> {
+  const config = vscode.workspace.getConfiguration("aurelion.engineeringStudio")
+  const seen = config.inspect<Record<string, unknown>>("backplane")
+  const scopes = [
+    [seen?.workspaceFolderValue, vscode.ConfigurationTarget.WorkspaceFolder],
+    [seen?.workspaceValue, vscode.ConfigurationTarget.Workspace],
+    [seen?.globalValue, vscode.ConfigurationTarget.Global],
+  ] as const
+  const [value, target] = scopes.find(([v]) => v !== undefined) ?? [
+    {},
+    vscode.ConfigurationTarget.Global,
+  ]
+  await config.update("backplane", { ...value, current_backplane: name }, target)
 }
 
 /**
@@ -112,9 +139,31 @@ export function getApiBaseUrl(): string {
  * status code pass through unchanged so the per-fetcher 4xx/5xx
  * handling keeps working.
  */
+/**
+ * Where the token for the backplane in use comes from, and who hears that
+ * the backplane refused one (401). The extension sets both; without them
+ * requests go without a token.
+ */
+let tokenSource: () => Promise<string | undefined> = async () => undefined
+let onUnauthorized: () => void = () => {}
+
+export function setAuth(source: () => Promise<string | undefined>, unauthorized: () => void): void {
+  tokenSource = source
+  onUnauthorized = unauthorized
+}
+
+async function withToken(init?: RequestInit): Promise<RequestInit | undefined> {
+  const token = await tokenSource()
+  if (!token) return init
+  const headers = new Headers(init?.headers)
+  headers.set("authorization", `Bearer ${token}`)
+  return { ...init, headers }
+}
+
 async function safeFetch(input: string, init?: RequestInit): Promise<Response> {
   try {
-    const res = await globalThis.fetch(input, init)
+    const res = await globalThis.fetch(input, await withToken(init))
+    if (res.status === 401) onUnauthorized()
     // Any HTTP response (200 or 500) proves the backplane port is
     // reachable. Only the TCP-level catch below marks it down.
     backplaneReachability.markReachable()
@@ -2200,7 +2249,10 @@ export async function fetchAccountOutgoingPlanItems(params?: {
 export async function fetchAccountStateDiffCount(): Promise<AccessStateDiffCount> {
   const incomingUrl = `${getApiBaseUrl()}/api/v0/inventory-reconciles/delta-items/count?status=pending&entity_type=account`
   const outgoingUrl = `${getApiBaseUrl()}/api/v0/plans/items/count?execution_status=proposed,executing&plan_status=active&kind=account_create,account_invite,account_activate,account_suspend,account_disable`
-  const [incomingRes, outgoingRes] = await Promise.all([fetch(incomingUrl), fetch(outgoingUrl)])
+  const [incomingRes, outgoingRes] = await Promise.all([
+    safeFetch(incomingUrl),
+    safeFetch(outgoingUrl),
+  ])
   const incomingCount = incomingRes.ok ? ((await incomingRes.json()) as { count: number }).count : 0
   const outgoingCount = outgoingRes.ok ? ((await outgoingRes.json()) as { count: number }).count : 0
   return {
@@ -2333,7 +2385,10 @@ export async function fetchOutgoingPlanItems(params?: {
 export async function fetchAccessStateDiffCount(): Promise<AccessStateDiffCount> {
   const incomingUrl = `${getApiBaseUrl()}/api/v0/inventory-reconciles/delta-items/count?status=pending`
   const outgoingUrl = `${getApiBaseUrl()}/api/v0/plans/items/count?execution_status=proposed,executing&plan_status=active`
-  const [incomingRes, outgoingRes] = await Promise.all([fetch(incomingUrl), fetch(outgoingUrl)])
+  const [incomingRes, outgoingRes] = await Promise.all([
+    safeFetch(incomingUrl),
+    safeFetch(outgoingUrl),
+  ])
   const incomingCount = incomingRes.ok ? ((await incomingRes.json()) as { count: number }).count : 0
   const outgoingCount = outgoingRes.ok ? ((await outgoingRes.json()) as { count: number }).count : 0
   return {

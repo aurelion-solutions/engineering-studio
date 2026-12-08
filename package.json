@@ -108,11 +108,11 @@
     "viewsWelcome": [
       {
         "view": "aurelion.engineeringStudio.applicationsView",
-        "contents": "No applications loaded.\n[Add application](command:aurelion.createApplication)\n[Refresh applications](command:aurelion.refreshApplications)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
+        "contents": "No applications loaded.\n[Add application](command:aurelion.createApplication)\n[Refresh applications](command:aurelion.refreshApplications)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.backplane` in Settings."
       },
       {
         "view": "aurelion.engineeringStudio.connectorsView",
-        "contents": "No connectors registered.\n[Refresh connectors](command:aurelion.refreshConnectors)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
+        "contents": "No connectors registered.\n[Refresh connectors](command:aurelion.refreshConnectors)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.backplane` in Settings."
       },
       {
         "view": "aurelion.engineeringStudio.inventoryView",
@@ -132,11 +132,11 @@
       },
       {
         "view": "aurelion.engineeringStudio.llmView",
-        "contents": "No connection to kernel.\nCheck `aurelion.engineeringStudio.apiBaseUrl` in Settings."
+        "contents": "No connection to kernel.\nCheck `aurelion.engineeringStudio.backplane` in Settings."
       },
       {
         "view": "aurelion.engineeringStudio.lakeView",
-        "contents": "No lake data yet.\n[Refresh Lake](command:aurelion.refreshLake)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
+        "contents": "No lake data yet.\n[Refresh Lake](command:aurelion.refreshLake)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.backplane` in Settings."
       },
       {
         "view": "aurelion.engineeringStudio.pipelinesView",
@@ -144,10 +144,20 @@
       },
       {
         "view": "aurelion.engineeringStudio.cartridgesView",
-        "contents": "No cartridges loaded.\n[Refresh Cartridges](command:aurelion.refreshCartridges)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.apiBaseUrl` in Settings."
+        "contents": "No cartridges loaded.\n[Refresh Cartridges](command:aurelion.refreshCartridges)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.backplane` in Settings."
       }
     ],
     "commands": [
+      {
+        "command": "aurelion.signIn",
+        "title": "Aurelion: Sign in to backplane",
+        "category": "Aurelion"
+      },
+      {
+        "command": "aurelion.switchBackplane",
+        "title": "Aurelion: Switch backplane",
+        "category": "Aurelion"
+      },
       {
         "command": "aurelion.openDetailPanel",
         "title": "Aurelion: Open detail panel",
@@ -502,10 +512,51 @@
     "configuration": {
       "title": "Aurelion Engineering Studio",
       "properties": {
-        "aurelion.engineeringStudio.apiBaseUrl": {
-          "type": "string",
-          "default": "http://localhost:8000",
-          "description": "Base URL for the Aurelion Platform API."
+        "aurelion.engineeringStudio.backplane": {
+          "type": "object",
+          "markdownDescription": "The backplanes Studio knows and the one it talks to. `backplanes` names each one with its `url`; `current_backplane` is the name of the one in use. Switch from the status bar or with **Aurelion: Switch backplane**.",
+          "default": {
+            "current_backplane": "local",
+            "backplanes": {
+              "local": {
+                "url": "http://localhost:8000"
+              }
+            }
+          },
+          "required": [
+            "current_backplane",
+            "backplanes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "current_backplane": {
+              "type": "string",
+              "description": "Name of the backplane in use, one of `backplanes`."
+            },
+            "backplanes": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "object",
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https?://",
+                    "description": "Address of the backplane API, e.g. https://backplane.aurelion.test."
+                  },
+                  "issuer": {
+                    "type": "string",
+                    "pattern": "^https?://",
+                    "description": "Where a person signs in to this backplane (Glyph), e.g. https://glyph.aurelion.test. Without it the backplane is called without a token."
+                  }
+                }
+              }
+            }
+          }
         },
         "aurelion.engineeringStudio.logStreamPollMs": {
           "type": "number",

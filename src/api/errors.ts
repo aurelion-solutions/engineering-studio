@@ -42,8 +42,22 @@ export class BackplaneHttpError extends Error {
   }
 }
 
+/**
+ * The setting `aurelion.engineeringStudio.backplane` does not say which
+ * backplane to talk to; `message` names the field and what is wrong.
+ */
+export class BackplaneSettingsError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "BackplaneSettingsError"
+  }
+}
+
 /** A short, human sentence for any failure; never the raw backend text. */
 export function describeFailure(e: unknown): string {
+  if (e instanceof BackplaneSettingsError) {
+    return e.message
+  }
   if (e instanceof BackplaneUnreachableError) {
     return "Couldn't reach the backplane."
   }
