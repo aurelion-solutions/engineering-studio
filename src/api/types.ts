@@ -1057,181 +1057,139 @@ export type AccessStateDiffCount = {
   total: number
 }
 
-// ─── Orchestrator: PipelineRun ────────────────────────────────────────────────
+// ─── Workflows ────────────────────────────────────────────────────────────────
 
-/**
- * Step-run status values mirroring StepRunStatus (orchestrator/models.py:44–60).
- * `aborted` is the forensic marker set on abandoned previous-attempt rows
- * by the reclaim transaction — present in detail.steps for retried runs.
- */
-export type StepRunStatus =
-  | "pending"
-  | "running"
-  | "awaiting_event"
-  | "completed"
-  | "failed"
-  | "failed_timeout"
-  | "aborted"
-  | "cancelled"
+export type WorkflowRunStatus = "running" | "waiting" | "completed" | "failed" | "cancelled"
 
-/**
- * Run status values mirroring PipelineRunStatus (orchestrator/models.py:26–41).
- * `cancelling` is included defensively — it is a transient state not present
- * as a TreeView node but possible in a server response filtered by `running`.
- */
-export type PipelineRunStatus =
-  | "pending"
-  | "running"
-  | "awaiting_event"
-  | "cancelling"
-  | "completed"
-  | "failed"
-  | "failed_timeout"
-  | "cancelled"
+/** A step is skipped when no way into it was taken. */
+export type WorkflowStepStatus = WorkflowRunStatus | "skipped"
 
-/** Mirror of PipelineRunSummary (orchestrator/schemas.py:78-93) */
-export type PipelineRunSummaryFromApi = {
+/** A run in a list: GET /api/v0/workflow-runs. */
+export type WorkflowRunFromApi = {
   id: string
-  pipeline_name: string
-  pipeline_version: number
-  content_hash: string
-  status: PipelineRunStatus
-  trigger_source: string
-  current_step: string | null
-  started_at: string | null
-  finished_at: string | null
-  error: string | null
+  workflow: string
+  version: number
+  args: Record<string, unknown> | null
+  status: WorkflowRunStatus
+  /** What started it: manual, schedule or event. */
+  trigger: string
+  started_by: string
+  error: string
   created_at: string
-  updated_at: string
-}
-
-/**
- * Mirror of one step_run row.
- *
- * The backplane endpoint
- * GET /api/v0/pipelines/runs/{id} returns the full row — including
- * `args` (the resolved-template inputs the runner handed the action)
- * and `result` (whatever the handler returned). Both are optional in
- * the wire schema so older payloads (or pre-Step-completion rows)
- * still type-check.
- */
-export type StepRunSummaryFromApi = {
-  id: string
-  step_name: string
-  attempt: number
-  status: StepRunStatus
-  started_at: string | null
   finished_at: string | null
-  error: string | null
-  args?: Record<string, unknown>
-  result?: Record<string, unknown> | null
 }
 
-/**
- * Flat detail view used by the panel renderers.
- *
- * Wire shape is `{ run: PipelineRun, steps: StepRun[] }`
- * (GET /api/v0/pipelines/runs/{id} in aurelion-backplane);
- * `fetchPipelineRunDetail` flattens it into this shape so downstream
- * code keeps a single model.
- */
-export type PipelineRunDetailFromApi = PipelineRunSummaryFromApi & {
-  args: Record<string, unknown>
-  steps: StepRunSummaryFromApi[]
-}
-
-/** Wire envelope returned by GET /api/v0/pipelines/runs/{id}. */
-export type PipelineRunDetailEnvelopeFromApi = {
-  run: PipelineRunSummaryFromApi & { args: Record<string, unknown> }
-  steps: StepRunSummaryFromApi[]
-}
-
-/**
- * Wire envelope returned by GET /api/v0/pipelines/runs and the
- * per-pipeline list GET /api/v0/pipelines/{name}/runs.
- */
-export type PipelineRunsEnvelopeFromApi = {
-  items: PipelineRunSummaryFromApi[]
+/** A page of runs, newest first; `next` is the `before` of the next page, empty on the last. */
+export type WorkflowRunsPageFromApi = {
+  items: WorkflowRunFromApi[]
   total: number
-  limit: number
-  offset: number
+  next: string
 }
 
-/** Step detail — extends summary with args + result. */
-export type StepRunDetailFromApi = StepRunSummaryFromApi & {
-  args: Record<string, unknown>
-  result: Record<string, unknown> | null
+/** Leads from a step to one below it. */
+export type WorkflowWayFromApi = {
+  to: string
+  on: "always" | "if" | "else"
+  if?: unknown
 }
 
-/** POST /api/v0/pipelines/runs/{run_id}/cancel — 200 response */
-export type CancelPipelineRunResponseFromApi = {
-  run_id: string
-  status: "cancelled" | "cancelling"
-  sync: boolean
+/** A step as the workflow's file says it: calls `engine.action`, or waits for `event`. */
+export type WorkflowDefinitionStepFromApi = {
+  name: string
+  type: "call" | "wait_for_event"
+  engine?: string
+  action?: string
+  args?: Record<string, unknown>
+  worker?: string
+  event?: string
+  match?: Record<string, unknown>
+  on_error: string
+  next: WorkflowWayFromApi[]
+  timeout_seconds: number
 }
 
-/** POST /api/v0/pipelines/runs/{run_id}/retry — 201 response */
-export type RetryPipelineRunResponseFromApi = {
-  run_id: string
-  retry_of_run_id: string
-  status: PipelineRunStatus
-  pipeline_name: string
-  pipeline_version: number
-}
-
-// ─── Orchestrator: Pipeline definitions (trigger form) ────────────────────────
-
-/** Mirror of PipelineTriggerSpec (orchestrator/schemas.py:21-29). */
-export type PipelineTriggerSpecFromApi = {
+export type WorkflowTriggerFromApi = {
   type: string
-  routing_key?: string | null
-  cron?: string | null
-  every?: string | null
-  match?: Record<string, unknown> | null
-  args?: Record<string, unknown> | null
+  cron?: string
+  every?: string
+  routing_key?: string
+  match?: Record<string, unknown>
+  args?: Record<string, unknown>
+  args_from_payload?: Record<string, string>
 }
 
-/** Mirror of PipelineSummary (orchestrator/schemas.py:32-40) — GET /api/v0/pipelines item. */
-export type PipelineSummaryFromApi = {
+export type WorkflowDefinitionFromApi = {
   name: string
   version: number
-  schema_version: number
-  description: string | null
-  step_count: number
-  triggers: PipelineTriggerSpecFromApi[]
-  /** Disk path of the YAML the loader read. Lets the cartridge view
-   *  map a `file/path` row to its registry `name` (the basename alone
-   *  isn't enough for namespaced cartridges like `journey.joiner`). */
-  source_path?: string
-  content_hash?: string
+  args: Record<string, unknown> | null
+  arg_names: string[] | null
+  triggers: WorkflowTriggerFromApi[]
+  steps: WorkflowDefinitionStepFromApi[]
 }
 
-/** Mirror of PipelineDetail (orchestrator/schemas.py:43-48) — GET /api/v0/pipelines/{name}. */
-export type PipelineDetailFromApi = PipelineSummaryFromApi & {
-  args_schema: Record<string, unknown>
-  steps: Record<string, unknown>[]
-  content_hash: string
-  source_path: string
+/** A step of a run, as it went. */
+export type WorkflowStepFromApi = {
+  id: string
+  run: string
+  name: string
+  place: number
+  status: WorkflowStepStatus
+  /** `engine.action`; empty for a wait. */
+  action: string
+  owner: string
+  /** Filled in, but for the secrets; of a wait, what the event's payload must hold. */
+  args: Record<string, unknown> | null
+  event: string
+  result: Record<string, unknown> | null
+  error: string
+  label: string
+  attempt: number
+  taken_by: string
+  taken_at: string | null
+  deadline: string | null
+  started_at: string
+  finished_at: string | null
 }
 
-/**
- * POST /api/v0/pipelines/{name}/runs — request body.
- *
- * The pipeline name lives in the URL path, not the body.
- * pipeline_version is optional — when omitted the loaded version is used.
- */
-export type CreatePipelineRunRequest = {
-  pipeline_version?: number
-  args?: Record<string, unknown>
+/** GET /api/v0/workflow-runs/{id}: with the workflow as it was when the run started. */
+export type WorkflowRunDetailFromApi = WorkflowRunFromApi & {
+  cartridge: string
+  definition: WorkflowDefinitionFromApi
+  steps: WorkflowStepFromApi[]
 }
 
-/** POST /api/v0/pipelines/{name}/runs — 200 or 201 response. */
-export type CreatePipelineRunResponseFromApi = {
-  run_id: string
-  pipeline_name: string
-  pipeline_version: number
-  status: PipelineRunStatus
-  created: boolean
+/** A workflow in a list: GET /api/v0/workflows. */
+export type WorkflowFromApi = {
+  name: string
+  version: number
+  cartridge: string
+  /** `<cartridge>/workflows/<file>.yaml`. */
+  file: string
+  products: string[] | null
+  triggers: WorkflowTriggerFromApi[]
+  /** How many. */
+  steps: number
+  /** What keeps it from running; empty when nothing does. */
+  problem: string
+  last_run: WorkflowRunFromApi | null
+}
+
+/** GET /api/v0/workflows/{name}. */
+export type WorkflowDetailFromApi = WorkflowFromApi & {
+  /** null when the file does not read: `problem` says why. */
+  definition: WorkflowDefinitionFromApi | null
+  /** The file itself. */
+  body: string
+}
+
+/** GET /api/v0/workflow-workers: who carries steps out — the backplane's own, or a product's. */
+export type WorkflowWorkerFromApi = {
+  owner: string
+  name: string
+  labels: string[] | null
+  started_at: string
+  seen_at: string
+  online: boolean
 }
 
 // ─── Cartridges (read-only) ──────────────────────────────────────────────────
@@ -1239,7 +1197,7 @@ export type CreatePipelineRunResponseFromApi = {
 /** Mirror of CartridgeListItem — GET /api/v0/cartridges. */
 export type CartridgeListItemFromApi = {
   id: string
-  pipeline_count: number
+  workflow_count: number
   policy_count: number
 }
 
@@ -1247,42 +1205,12 @@ export type CartridgeListItemFromApi = {
 export type CartridgeDetailFromApi = {
   id: string
   root: string
-  pipeline_count: number
+  workflow_count: number
   policy_count: number
 }
 
-/** Mirror of PipelineFileItem — GET /api/v0/cartridges/{id}/pipelines.
- *  The same wire shape is reused for `/policies`. */
+/** One entry of GET /api/v0/cartridges/{id}/policies. */
 export type CartridgeFileItemFromApi = {
   file: string
   path: string
-}
-
-// ─── Orchestrator: Workers (derived) ─────────────────────────────────────────
-
-/** Mirror of WorkerSummary — GET /api/v0/workers item.
- *  Registry row from worker_slots joined with active-run aggregates
- *  from pipeline_runs. Idle slots appear with active_runs = 0. */
-export type WorkerSummaryFromApi = {
-  worker_id: string
-  hostname: string
-  pid: number
-  slot_index: number
-  started_at: string
-  last_heartbeat_at: string
-  /** Readonly free-form labels carried by every slot of the process.
-   *  Sourced from AURELION_WORKER_TAGS at worker startup. Shared across
-   *  every slot of the same process by construction. */
-  tags: string[]
-  active_runs: number
-  earliest_run_started_at?: string | null
-  /** When the slot currently holds an in-flight run, these point at it.
-   *  Both null for idle slots. */
-  current_run_id?: string | null
-  current_pipeline_name?: string | null
-}
-
-/** Wire envelope returned by GET /api/v0/workers. */
-export type WorkerListResponseFromApi = {
-  items: WorkerSummaryFromApi[]
 }

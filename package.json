@@ -92,8 +92,8 @@
           "contextualTitle": "Aurelion"
         },
         {
-          "id": "aurelion.engineeringStudio.pipelinesView",
-          "name": "Pipelines",
+          "id": "aurelion.engineeringStudio.workflowsView",
+          "name": "Workflows",
           "icon": "$(rocket)",
           "contextualTitle": "Aurelion"
         },
@@ -137,10 +137,6 @@
       {
         "view": "aurelion.engineeringStudio.lakeView",
         "contents": "No lake data yet.\n[Refresh Lake](command:aurelion.refreshLake)\n\nIf the kernel is unreachable, check `aurelion.engineeringStudio.backplane` in Settings."
-      },
-      {
-        "view": "aurelion.engineeringStudio.pipelinesView",
-        "contents": "Pipelines surface initialising. List view lands in step 25b."
       },
       {
         "view": "aurelion.engineeringStudio.cartridgesView",
@@ -241,8 +237,8 @@
         "category": "Aurelion"
       },
       {
-        "command": "aurelion.refreshPipelines",
-        "title": "Aurelion: Refresh Pipelines",
+        "command": "aurelion.refreshWorkflows",
+        "title": "Aurelion: Refresh Workflows",
         "icon": "$(refresh)",
         "category": "Aurelion"
       },
@@ -253,18 +249,8 @@
         "category": "Aurelion"
       },
       {
-        "command": "aurelion.cancelPipelineRun",
-        "title": "Aurelion: Cancel pipeline run",
-        "category": "Aurelion"
-      },
-      {
-        "command": "aurelion.retryPipelineRun",
-        "title": "Aurelion: Retry pipeline run",
-        "category": "Aurelion"
-      },
-      {
-        "command": "aurelion.triggerPipelineRun",
-        "title": "Aurelion: Trigger pipeline run...",
+        "command": "aurelion.triggerWorkflowRun",
+        "title": "Aurelion: Trigger workflow run…",
         "category": "Aurelion"
       },
       {
@@ -371,8 +357,8 @@
           "group": "navigation"
         },
         {
-          "command": "aurelion.refreshPipelines",
-          "when": "view == aurelion.engineeringStudio.pipelinesView",
+          "command": "aurelion.refreshWorkflows",
+          "when": "view == aurelion.engineeringStudio.workflowsView",
           "group": "navigation"
         },
         {
@@ -408,8 +394,8 @@
           "group": "9_refresh@1"
         },
         {
-          "command": "aurelion.triggerPipelineRun",
-          "when": "view == aurelion.engineeringStudio.pipelinesView && viewItem == aurelion.pipelineDefinitions",
+          "command": "aurelion.triggerWorkflowRun",
+          "when": "view == aurelion.engineeringStudio.workflowsView && viewItem == aurelion.workflowDefinitions",
           "group": "2_open@1"
         },
         {
@@ -463,15 +449,7 @@
           "when": "false"
         },
         {
-          "command": "aurelion.cancelPipelineRun",
-          "when": "false"
-        },
-        {
-          "command": "aurelion.retryPipelineRun",
-          "when": "false"
-        },
-        {
-          "command": "aurelion.triggerPipelineRun",
+          "command": "aurelion.triggerWorkflowRun",
           "when": "false"
         },
         {
@@ -503,10 +481,10 @@
     "yamlValidation": [
       {
         "fileMatch": [
-          "**/pipelines/*.yaml",
-          "**/pipelines/*.yml"
+          "**/workflows/*.yaml",
+          "!**/.github/workflows/*.yaml"
         ],
-        "url": "./schemas/aurelion-pipeline.schema.json"
+        "url": "./schemas/aurelion-workflow.schema.json"
       }
     ],
     "configuration": {
@@ -586,7 +564,7 @@
     "lint": "biome check",
     "package": "node --disable-warning=DEP0040 ./node_modules/@vscode/vsce/vsce package",
     "pretest": "pnpm run compile",
-    "test": "node --test \"out/__tests__/*.test.js\" \"out/integrations/__tests__/*.test.js\" \"out/integrations/logs/__tests__/*.test.js\" \"out/integrations/statusBar/__tests__/*.test.js\" \"out/integrations/commands/__tests__/*.test.js\" \"out/panels/__tests__/*.test.js\" \"out/panels/renderers/__tests__/*.test.js\" \"out/integrations/events/__tests__/*.test.js\" \"out/integrations/logsLevels/__tests__/*.test.js\" \"out/integrations/inventory/__tests__/*.test.js\" \"out/integrations/accessAnalysis/__tests__/*.test.js\" \"out/integrations/llm/__tests__/*.test.js\" \"out/api/__tests__/*.test.js\" \"out/integrations/lake/__tests__/*.test.js\" \"out/integrations/connectors/__tests__/*.test.js\" \"out/integrations/applications/__tests__/*.test.js\" \"out/integrations/pipelines/__tests__/*.test.js\" \"out/integrations/pipelines/triggerForm/__tests__/*.test.js\" \"out/integrations/pipelines/schema/__tests__/*.test.js\"",
+    "test": "node --test \"out/__tests__/*.test.js\" \"out/integrations/__tests__/*.test.js\" \"out/integrations/logs/__tests__/*.test.js\" \"out/integrations/statusBar/__tests__/*.test.js\" \"out/integrations/commands/__tests__/*.test.js\" \"out/panels/__tests__/*.test.js\" \"out/panels/renderers/__tests__/*.test.js\" \"out/integrations/events/__tests__/*.test.js\" \"out/integrations/logsLevels/__tests__/*.test.js\" \"out/integrations/inventory/__tests__/*.test.js\" \"out/integrations/accessAnalysis/__tests__/*.test.js\" \"out/integrations/llm/__tests__/*.test.js\" \"out/api/__tests__/*.test.js\" \"out/integrations/lake/__tests__/*.test.js\" \"out/integrations/connectors/__tests__/*.test.js\" \"out/integrations/applications/__tests__/*.test.js\" \"out/integrations/workflows/__tests__/*.test.js\" \"out/integrations/workflows/triggerForm/__tests__/*.test.js\" \"out/integrations/workflows/schema/__tests__/*.test.js\"",
     "lint:fix": "biome check --write",
     "format": "biome format --write"
   },

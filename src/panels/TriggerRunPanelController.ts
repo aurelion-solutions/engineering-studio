@@ -1,7 +1,7 @@
 import * as vscode from "vscode"
 import { describeFailure } from "../api/errors"
-import { fetchPipelines, TriggerPipelineRunError, triggerPipelineRun } from "../api/platformClient"
-import { parseArgsJson } from "../integrations/pipelines/triggerForm/triggerFormModel"
+import { fetchWorkflows, TriggerWorkflowRunError, triggerWorkflowRun } from "../api/platformClient"
+import { parseArgsJson } from "../integrations/workflows/triggerForm/triggerFormModel"
 import {
   closeCurrentPreviewIfUnpinned,
   getAurelionColumn,
@@ -13,18 +13,22 @@ import { renderTriggerRunPanelHtml } from "./triggerRunPanelHtml"
 type TriggerRunPanelControllerOptions = {
   extensionChannel: vscode.LogOutputChannel
   extensionUri: vscode.Uri
+  /** Who starts the run: told to the backplane. */
+  person: () => Promise<string>
 }
 
-/** Single-instance webview panel controller for the trigger pipeline run form. */
+/** Single-instance webview panel controller for the trigger workflow run form. */
 export class TriggerRunPanelController implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined
   private messageDisposable: vscode.Disposable | undefined
   private readonly extensionChannel: vscode.LogOutputChannel
   private readonly extensionUri: vscode.Uri
+  private readonly person: () => Promise<string>
 
   constructor(options: TriggerRunPanelControllerOptions) {
     this.extensionChannel = options.extensionChannel
     this.extensionUri = options.extensionUri
+    this.person = options.person
   }
 
   /** Open the panel (create if not existing, reveal if already open). */
@@ -41,7 +45,7 @@ export class TriggerRunPanelController implements vscode.Disposable {
 
     const panel = vscode.window.createWebviewPanel(
       "aurelion.triggerRunPanel",
-      "Aurelion: Trigger Pipeline Run",
+      "Aurelion: Trigger Workflow Run",
       getAurelionColumn(),
       {
         enableScripts: true,
@@ -73,7 +77,7 @@ export class TriggerRunPanelController implements vscode.Disposable {
     })
   }
 
-  /** Called when apiBaseUrl config changes — tell webview to reload pipelines list. */
+  /** Called when apiBaseUrl config changes — tell webview to reload workflows list. */
   notifyApiBaseChanged(): void {
     if (this.panel !== undefined) {
       void this.panel.webview.postMessage({ type: "reload" })
@@ -87,13 +91,13 @@ export class TriggerRunPanelController implements vscode.Disposable {
     const m = msg as Record<string, unknown>
 
     switch (m.type) {
-      case "loadPipelines":
-        await this._handleLoadPipelines()
+      case "loadWorkflows":
+        await this._handleLoadWorkflows()
         break
 
       case "submit":
         await this._handleSubmit(
-          String(m.pipelineName ?? ""),
+          String(m.workflowName ?? ""),
           m.args as Record<string, unknown> | undefined,
         )
         break
@@ -103,26 +107,27 @@ export class TriggerRunPanelController implements vscode.Disposable {
     }
   }
 
-  private async _handleLoadPipelines(): Promise<void> {
+  private async _handleLoadWorkflows(): Promise<void> {
     try {
-      const pipelines = await fetchPipelines()
-      const names = pipelines.map((p) => p.name)
-      void this.panel?.webview.postMessage({ type: "pipelines", names })
+      const workflows = await fetchWorkflows()
+      // One with a problem cannot be run.
+      const names = workflows.filter((w) => w.problem === "").map((w) => w.name)
+      void this.panel?.webview.postMessage({ type: "workflows", names })
     } catch (e) {
-      this.extensionChannel.error("TriggerRunPanelController: fetchPipelines failed", String(e))
+      this.extensionChannel.error("TriggerRunPanelController: fetchWorkflows failed", String(e))
       void this.panel?.webview.postMessage({
         type: "submitError",
-        detail: `Failed to load pipelines: ${describeFailure(e)}`,
+        detail: `Failed to load workflows: ${describeFailure(e)}`,
       })
     }
   }
 
   private async _handleSubmit(
-    pipelineName: string,
+    workflowName: string,
     args: Record<string, unknown> | undefined,
   ): Promise<void> {
-    // PII guard: log only pipeline_name, never args payload.
-    this.extensionChannel.info("TriggerRunPanelController: submit", pipelineName)
+    // PII guard: log only the name, never args payload.
+    this.extensionChannel.info("TriggerRunPanelController: submit", workflowName)
 
     // Defensive guard: re-validate args as a JSON object before POST.
     // Protects against tampered postMessage from a compromised webview.
@@ -137,16 +142,17 @@ export class TriggerRunPanelController implements vscode.Disposable {
     }
 
     try {
-      const response = await triggerPipelineRun(pipelineName, {
-        args: args ?? {},
+      const response = await triggerWorkflowRun(workflowName, {
+        args: argsForPost,
+        by: await this.person(),
       })
-      // Log only run_id, not args.
-      this.extensionChannel.info("TriggerRunPanelController: run created", response.run_id)
+      // Log only the run's id, not args.
+      this.extensionChannel.info("TriggerRunPanelController: run created", response.id)
       void this.panel?.webview.postMessage({ type: "submitOk" })
-      void vscode.commands.executeCommand("aurelion.refreshPipelines")
+      void vscode.commands.executeCommand("aurelion.refreshWorkflows")
       this.panel?.dispose()
     } catch (e) {
-      if (e instanceof TriggerPipelineRunError) {
+      if (e instanceof TriggerWorkflowRunError) {
         void this.panel?.webview.postMessage({
           type: "submitError",
           detail: e.detail,

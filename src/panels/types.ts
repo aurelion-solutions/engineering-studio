@@ -2,7 +2,7 @@
  * Shared types for the unified panel system.
  * No `vscode` import — unit-testable via `node --test`.
  */
-import type { PipelineStatusKey } from "../integrations/pipelines/pipelineStatusDefs"
+import type { WorkflowRunStatus } from "../api/types"
 
 export type PanelContentKind =
   | "application"
@@ -12,16 +12,15 @@ export type PanelContentKind =
   | "accessAnalysis"
   | "llmModel"
   | "llmModelsList"
-  | "pipelineRuns"
-  | "pipelineRunDetail"
-  | "pipelineStepDetail"
-  | "pipelineDefinitions"
-  | "pipelineDefinitionDetail"
+  | "workflowRuns"
+  | "workflowRunDetail"
+  | "workflowDefinitions"
+  | "workflowDefinitionDetail"
   | "cartridge"
   | "workers"
 
 export type PanelRowAction = {
-  verb: "cancel" | "retry"
+  verb: "cancel" | "again" | "approve" | "refuse"
   label: string
 }
 
@@ -59,17 +58,7 @@ export type Section = {
      * to the controller.
      */
     page?: number // 0-based
-    pageSize?: number
     hasMore?: boolean
-    /** When "1", the webview wraps the section in <details> so it
-     *  can be expanded/collapsed by the user. */
-    collapsible?: "1"
-    /** When "1" (only meaningful with collapsible), the section starts
-     *  collapsed; otherwise it opens by default. */
-    collapsedByDefault?: "1"
-    /** JSON-encoded string[] rendered as chips next to the section
-     *  title. Used by the Workers overview to show per-process tags. */
-    chipsJson?: string
   }
 }
 
@@ -154,7 +143,7 @@ export type EntityHeaderField = {
   actionId?: string
   /**
    * Override the copy-button behaviour for "value" display.
-   *   - `false`: hide the copy button entirely (e.g. Pipeline name,
+   *   - `false`: hide the copy button entirely (e.g. Workflow name,
    *     Current step — nothing worth copying).
    *   - string:  copy this verbatim instead of the rendered `value`
    *     (e.g. raw ISO-8601 timestamp behind a "UTC 2026-…" display).
@@ -223,27 +212,20 @@ export type PanelOpenArgs =
   | { kind: "llmModel"; ctxKey: string; modelId: string; label: string }
   | { kind: "llmModelsList"; ctxKey: string }
   | {
-      kind: "pipelineRuns"
+      kind: "workflowRuns"
       ctxKey: string
-      statusKey: PipelineStatusKey
+      statusKey: WorkflowRunStatus
       label: string
     }
   | {
-      kind: "pipelineRunDetail"
+      kind: "workflowRunDetail"
       ctxKey: string
       runId: string
-      pipelineName: string
-      status?: import("../api/types").PipelineRunStatus
+      workflowName: string
+      status?: WorkflowRunStatus
     }
-  | {
-      kind: "pipelineStepDetail"
-      ctxKey: string
-      runId: string
-      stepName: string
-      pipelineName: string
-    }
-  | { kind: "pipelineDefinitions"; ctxKey: string }
-  | { kind: "pipelineDefinitionDetail"; ctxKey: string; name: string }
+  | { kind: "workflowDefinitions"; ctxKey: string }
+  | { kind: "workflowDefinitionDetail"; ctxKey: string; name: string }
   | { kind: "cartridge"; ctxKey: string; cartridgeId: string; label: string }
   | { kind: "workers"; ctxKey: string }
 

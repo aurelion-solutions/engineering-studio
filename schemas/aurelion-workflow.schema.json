@@ -1,0 +1,1192 @@
+{
+  "$defs": {
+    "action_args": {
+      "access_generate.run": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/access_generate/actions/run/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "type": "string"
+          },
+          "capability_id": {
+            "type": "string"
+          },
+          "principal_id": {
+            "type": "string"
+          }
+        },
+        "required": ["principal_id"],
+        "type": "object"
+      },
+      "connectors.keep_files": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/keepfiles/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "lake_ref": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": ["batch_id", "source", "lake_ref"],
+        "type": "object"
+      },
+      "connectors.send": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/send/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "applications": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["operation"],
+        "type": "object"
+      },
+      "http.request": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/http/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "body": true,
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "method": {
+            "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["url"],
+        "type": "object"
+      },
+      "incidents.keep": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/incidents/actions/keep-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "close": {
+            "additionalProperties": false,
+            "properties": {
+              "answers": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "incidents": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "assignee": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "objects": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "off": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id"],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "team": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": ["key", "title", "objects"],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "key_prefix": {
+            "type": "string"
+          },
+          "product": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["product", "incidents"],
+        "type": "object"
+      },
+      "incidents.move": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/incidents/actions/move-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "key": {
+            "type": "string"
+          },
+          "product": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": ["product", "key", "to"],
+        "type": "object"
+      },
+      "incidents.update": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/incidents/actions/update-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "assignee": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "product": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          }
+        },
+        "required": ["product", "key"],
+        "type": "object"
+      },
+      "inventory_normalize.access_grant_record": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/access_grant_record/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "lake_ref": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": ["batch_id", "source", "lake_ref"],
+        "type": "object"
+      },
+      "inventory_normalize.account": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/account/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "lake_ref": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": ["batch_id", "source", "lake_ref"],
+        "type": "object"
+      },
+      "inventory_normalize.employee": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/employee/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "lake_ref": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": ["batch_id", "source", "lake_ref"],
+        "type": "object"
+      },
+      "inventory_normalize.estate": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/estate/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "_scheduled_at": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "inventory_normalize.orgunit": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/orgunit/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "lake_ref": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": ["batch_id", "source", "lake_ref"],
+        "type": "object"
+      },
+      "inventory_normalize.person": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/person/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "type": "string"
+          },
+          "lake_ref": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": ["batch_id", "source", "lake_ref"],
+        "type": "object"
+      },
+      "labels.remove": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/estate/actions/remove-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "objects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["objects", "keys"],
+        "type": "object"
+      },
+      "labels.set": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/estate/actions/set-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "objects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["objects", "labels"],
+        "type": "object"
+      },
+      "mail.send": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/platform/mail/actions/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "subject": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": ["to", "subject", "text"],
+        "type": "object"
+      },
+      "noop.constant": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/constant-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "noop.echo": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/echo-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["message"],
+        "type": "object"
+      },
+      "noop.emit": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/emit-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "object"
+          }
+        },
+        "required": ["event_type"],
+        "type": "object"
+      },
+      "noop.fail": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/fail-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["message"],
+        "type": "object"
+      },
+      "noop.sleep": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/sleep-args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "sleep_millis": {
+            "type": "integer"
+          }
+        },
+        "required": ["sleep_millis"],
+        "type": "object"
+      },
+      "policy_assessment.assess": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/actions/assess/args",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "type": "string"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "cartridges": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "mechanisms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "triggered_by": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "action_results": {
+      "access_generate.run": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/access_generate/actions/run/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "created_count": {
+            "type": "integer"
+          },
+          "events_emitted": {
+            "type": "integer"
+          },
+          "tombstoned_count": {
+            "type": "integer"
+          }
+        },
+        "required": ["created_count", "tombstoned_count", "events_emitted"],
+        "type": "object"
+      },
+      "connectors.keep_files": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/keepfiles/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "type": "integer"
+          },
+          "read": {
+            "type": "integer"
+          },
+          "refused": {
+            "type": "integer"
+          }
+        },
+        "required": ["read", "kept", "refused"],
+        "type": "object"
+      },
+      "connectors.send": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/send/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "application": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": ["application", "error"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "sent": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "application": {
+                  "type": "string"
+                },
+                "connector": {
+                  "type": "string"
+                },
+                "task_id": {
+                  "type": "string"
+                }
+              },
+              "required": ["application", "connector", "task_id"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["sent", "failed"],
+        "type": "object"
+      },
+      "http.request": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/http/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "body": true,
+          "status": {
+            "type": "integer"
+          }
+        },
+        "required": ["status", "body"],
+        "type": "object"
+      },
+      "incidents.keep": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/incidents/actions/keep-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "closed": {
+            "type": "integer"
+          },
+          "incidents": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "did": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "left_out": {
+                  "type": "integer"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "objects": {
+                  "type": "integer"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": ["key", "number", "did", "objects", "left_out", "why"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "not_closed": {
+            "type": "integer"
+          },
+          "opened": {
+            "type": "integer"
+          }
+        },
+        "required": ["opened", "changed", "closed", "not_closed", "incidents"],
+        "type": "object"
+      },
+      "incidents.move": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/incidents/actions/move-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "moved": {
+            "type": "boolean"
+          },
+          "number": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          }
+        },
+        "required": ["number", "stage", "moved"],
+        "type": "object"
+      },
+      "incidents.update": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/incidents/actions/update-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "string"
+          }
+        },
+        "required": ["number"],
+        "type": "object"
+      },
+      "inventory_normalize.access_grant_record": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/access_grant_record/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "read": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "unresolved_accounts": {
+            "type": "integer"
+          },
+          "upserted": {
+            "type": "integer"
+          }
+        },
+        "required": ["read", "skipped", "upserted", "unresolved_accounts"],
+        "type": "object"
+      },
+      "inventory_normalize.account": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/account/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "read": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "upserted": {
+            "type": "integer"
+          }
+        },
+        "required": ["read", "upserted", "skipped"],
+        "type": "object"
+      },
+      "inventory_normalize.employee": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/employee/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "employments_added": {
+            "type": "integer"
+          },
+          "employments_already_matched": {
+            "type": "integer"
+          },
+          "org_unit_unresolved": {
+            "type": "integer"
+          },
+          "persons_created": {
+            "type": "integer"
+          },
+          "persons_matched": {
+            "type": "integer"
+          },
+          "read": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "unresolved": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "read",
+          "skipped",
+          "persons_created",
+          "persons_matched",
+          "unresolved",
+          "employments_added",
+          "employments_already_matched",
+          "org_unit_unresolved"
+        ],
+        "type": "object"
+      },
+      "inventory_normalize.estate": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/estate/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "landed": {
+            "type": "integer"
+          },
+          "read": {
+            "type": "integer"
+          },
+          "refused": {
+            "type": "integer"
+          }
+        },
+        "required": ["read", "landed", "refused"],
+        "type": "object"
+      },
+      "inventory_normalize.orgunit": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/orgunit/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "read": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "upserted": {
+            "type": "integer"
+          }
+        },
+        "required": ["read", "upserted", "skipped"],
+        "type": "object"
+      },
+      "inventory_normalize.person": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/person/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "read": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "upserted": {
+            "type": "integer"
+          }
+        },
+        "required": ["read", "upserted", "skipped"],
+        "type": "object"
+      },
+      "labels.remove": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/estate/actions/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "objects": {
+            "type": "integer"
+          }
+        },
+        "required": ["objects", "changed"],
+        "type": "object"
+      },
+      "labels.set": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/inventory/estate/actions/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "objects": {
+            "type": "integer"
+          }
+        },
+        "required": ["objects", "changed"],
+        "type": "object"
+      },
+      "mail.send": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/platform/mail/actions/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "sent": {
+            "type": "integer"
+          }
+        },
+        "required": ["sent"],
+        "type": "object"
+      },
+      "noop.constant": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/constant-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "object"
+          }
+        },
+        "required": ["value"],
+        "type": "object"
+      },
+      "noop.echo": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/echo-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["message"],
+        "type": "object"
+      },
+      "noop.emit": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/emit-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "event_type": {
+            "type": "string"
+          }
+        },
+        "required": ["event_id", "event_type", "correlation_id"],
+        "type": "object"
+      },
+      "noop.fail": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/fail-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "noop.sleep": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop/sleep-result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "slept_millis": {
+            "type": "integer"
+          }
+        },
+        "required": ["slept_millis"],
+        "type": "object"
+      },
+      "policy_assessment.assess": {
+        "$id": "https://github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/actions/assess/result",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "accounts_evaluated": {
+            "type": "integer"
+          },
+          "assessment_run_id": {
+            "type": "string"
+          },
+          "chains_recorded": {
+            "type": "integer"
+          },
+          "consent_evaluated": {
+            "type": "integer"
+          },
+          "evidence_gaps": {
+            "type": "integer"
+          },
+          "findings_created": {
+            "type": "integer"
+          },
+          "findings_reused": {
+            "type": "integer"
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "not_evaluable": {
+            "type": "integer"
+          },
+          "not_matched": {
+            "type": "integer"
+          },
+          "policies_applied": {
+            "type": "integer"
+          },
+          "secrets_evaluated": {
+            "type": "integer"
+          },
+          "workloads_evaluated": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assessment_run_id",
+          "accounts_evaluated",
+          "workloads_evaluated",
+          "secrets_evaluated",
+          "consent_evaluated",
+          "policies_applied",
+          "matched",
+          "not_matched",
+          "not_evaluable",
+          "findings_created",
+          "findings_reused",
+          "evidence_gaps",
+          "chains_recorded"
+        ],
+        "type": "object"
+      }
+    },
+    "call": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "args": {
+          "description": "${args.X} is what the run was given, ${steps.S.result.X} what a step before it answered, ${secrets.X} a secret of the settings — only for an action that takes secrets.",
+          "type": "object"
+        },
+        "engine": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/step_name"
+        },
+        "next": {
+          "$ref": "#/$defs/next"
+        },
+        "on_error": {
+          "description": "Whether its failure ends the run; it does by default.",
+          "enum": ["fail", "continue"]
+        },
+        "timeout": {
+          "$ref": "#/$defs/span"
+        },
+        "worker": {
+          "description": "The label its worker must bear, as site=fra-1.",
+          "type": "string"
+        }
+      },
+      "required": ["name", "engine", "action"],
+      "type": "object"
+    },
+    "event": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "description": "What the run is given whatever the payload says.",
+          "type": "object"
+        },
+        "args_from_payload": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "description": "Args read from the payload, each at a dotted path.",
+          "type": "object"
+        },
+        "match": {
+          "description": "What its payload must hold.",
+          "type": "object"
+        },
+        "routing_key": {
+          "description": "The event's name, as workflow.run.completed.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "mq"
+        }
+      },
+      "required": ["type", "routing_key"],
+      "type": "object"
+    },
+    "next": {
+      "description": "The steps below it the run goes on to: a name, always; a name over if, when that comes to something; a name over else, when none of the ifs does.",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/step_name"
+          },
+          {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "enum": ["else", null]
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "if": {}
+                  },
+                  "required": ["if"],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "$ref": "#/$defs/step_name"
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "type": ["array", "null"]
+    },
+    "schedule": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["cron"]
+        },
+        {
+          "required": ["every"]
+        }
+      ],
+      "properties": {
+        "args": {
+          "description": "What the run is given. The moment it was due is put in _scheduled_at when the workflow takes it.",
+          "type": "object"
+        },
+        "cron": {
+          "description": "Five fields, on UTC's clock.",
+          "type": "string"
+        },
+        "every": {
+          "$ref": "#/$defs/span"
+        },
+        "type": {
+          "const": "schedule"
+        }
+      },
+      "required": ["type"],
+      "type": "object"
+    },
+    "span": {
+      "description": "A span of time: 30s, 15m, 6h, 1d.",
+      "pattern": "^\\d{1,9}(s|m|h|d)$",
+      "type": "string"
+    },
+    "step": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/call"
+        },
+        {
+          "$ref": "#/$defs/wait"
+        }
+      ]
+    },
+    "step_name": {
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "type": "string"
+    },
+    "trigger": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/schedule"
+        },
+        {
+          "$ref": "#/$defs/event"
+        }
+      ]
+    },
+    "wait": {
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "description": "The event it waits for. A person may say go on in its stead.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "match": {
+          "description": "What its payload must hold.",
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/step_name"
+        },
+        "next": {
+          "$ref": "#/$defs/next"
+        },
+        "on_timeout": {
+          "const": "fail"
+        },
+        "timeout": {
+          "$ref": "#/$defs/span"
+        },
+        "type": {
+          "const": "wait_for_event"
+        }
+      },
+      "required": ["name", "type", "event", "timeout"],
+      "type": "object"
+    }
+  },
+  "$id": "https://aurelion.dev/schemas/workflow.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A process written as a file: steps, each calling one action, and the ways between them.",
+  "properties": {
+    "workflow": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "description": "What a run is given, as a JSON Schema. Left out, a run is given nothing.",
+          "type": ["object", "null"]
+        },
+        "name": {
+          "description": "Its name: lowercase words joined by dots, as compliance.watch.",
+          "maxLength": 120,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/step"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "triggers": {
+          "description": "What starts a run by itself. Anyone may start one by hand.",
+          "items": {
+            "$ref": "#/$defs/trigger"
+          },
+          "type": ["array", "null"]
+        },
+        "version": {
+          "description": "Raised with every change of the file. A run goes on by the version it began with.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["name", "version", "schema_version", "steps"],
+      "type": "object"
+    }
+  },
+  "required": ["workflow"],
+  "title": "Aurelion workflow",
+  "type": "object"
+}

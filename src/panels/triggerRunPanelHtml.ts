@@ -1,5 +1,5 @@
 /**
- * Pure function — returns the HTML skeleton for the Trigger Pipeline Run panel.
+ * Pure function — returns the HTML skeleton for the Trigger Workflow Run panel.
  * Client JS lives in media/trigger-run-webview.js, loaded via <script src>.
  * No data is embedded — everything is populated via webview messages.
  */
@@ -15,7 +15,7 @@ export function renderTriggerRunPanelHtml(
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src ${cspSource} 'nonce-${nonce}'; connect-src 'none';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aurelion: Trigger Pipeline Run</title>
+  <title>Aurelion: Trigger Workflow Run</title>
   <style>
     body {
       font-family: var(--vscode-font-family);
@@ -93,9 +93,9 @@ export function renderTriggerRunPanelHtml(
 </head>
 <body>
   <div class="field">
-    <label for="pipelineName">Pipeline</label>
-    <select id="pipelineName" disabled>
-      <option value="">Loading pipelines…</option>
+    <label for="workflowName">Workflow</label>
+    <select id="workflowName" disabled>
+      <option value="">Loading workflows…</option>
     </select>
   </div>
   <div class="field">

@@ -10,7 +10,7 @@
  *
  * The status bar in `extension.ts` subscribes to the monitor so the
  * footer indicator lights up the moment ANY fetcher (applications,
- * pipelines, cartridges, logs, …) hits a TCP failure, not just the
+ * workflows, cartridges, logs, …) hits a TCP failure, not just the
  * applications poller.
  *
  * State starts at "unknown" — neither reachable nor unreachable — so

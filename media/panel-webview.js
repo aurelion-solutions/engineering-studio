@@ -100,7 +100,8 @@
   }
   function setDagView(view) {
     if (view !== 'tree' && view !== 'text') { view = 'tree'; }
-    if (dagGraphEl)  { dagGraphEl.style.display  = view === 'tree' ? '' : 'none'; }
+    dagGraphEl.style.display = view === 'tree' && cy ? '' : 'none';
+    dagEmptyEl.style.display = view === 'tree' && !cy ? 'block' : 'none';
     if (dagSourceEl) { dagSourceEl.style.display = view === 'text' ? 'block' : 'none'; }
     if (dagTabsEl) {
       const btns = dagTabsEl.querySelectorAll('.dag-tab');
@@ -139,13 +140,6 @@
     if (dagResultEl)       { dagResultEl.style.display = 'none'; }
     dagEmptyEl.style.display = 'none';
 
-    // Warn on dangling requires (also forwarded to OutputChannel via postMessage)
-    (dag.warnings || []).forEach(function (w) {
-      console.warn('[aurelion-dag]', w);
-      vscode.postMessage({ type: 'dagWarning', message: w });
-    });
-
-
     // Cytoscape canvas style strings do NOT resolve CSS var() — resolve all values
     // once from the body's computed style, with safe fallbacks for missing themes.
     var bodyStyle = getComputedStyle(document.body);
@@ -169,7 +163,6 @@
     var nodeBorder = 'rgba(190,190,190,0.22)';
     var nodeText = '#e6e6e6';
     var warnBorder = cssVar('--vscode-editorWarning-foreground', '#cca700');
-    var errorBorder = cssVar('--vscode-errorForeground', '#f48771');
     var edgeColor = 'rgba(190,190,190,0.40)';
     var focusBorder = cssVar('--vscode-focusBorder', '#007fd4');
     // ── Tone palette ────────────────────────────────────────────────────────────
@@ -226,46 +219,32 @@
           selector: 'node[kind="wait_for_event"]',
           style: { 'border-color': warnBorder },
         },
-        {
-          selector: 'node[kind="unknown"]',
-          style: { 'border-color': errorBorder },
-        },
         // ── Status selectors (override kind). NOTE: no spaces around `=` —
         // cytoscape's attribute selector parser rejects `[attr = "v"]` silently
         // and the rule never applies. Must be `[attr="v"]`.
         // Each status maps to the same tone bucket as the steps-table badge.
         {
-          selector: 'node[status="pending"]',
-          style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText, 'opacity': 0.75 },
-        },
-        {
           selector: 'node[status="running"]',
           style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText, 'border-width': 3 },
         },
         {
-          selector: 'node[status="awaiting_event"]',
+          selector: 'node[status="waiting"]',
           style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText, 'border-style': 'dashed' },
-        },
-        {
-          selector: 'node[status="cancelling"]',
-          style: { 'background-color': toneWarnBg, 'border-color': toneWarnBorder, 'color': toneWarnText },
         },
         {
           selector: 'node[status="completed"]',
           style: { 'background-color': toneSuccessBg, 'border-color': toneSuccessBorder, 'color': toneSuccessText },
         },
         {
-          selector: 'node[status="failed"], node[status="failed_timeout"]',
+          selector: 'node[status="failed"]',
           style: { 'background-color': toneDangerBg, 'border-color': toneDangerBorder, 'color': toneDangerText, 'border-width': 3 },
         },
         {
-          selector: 'node[status="aborted"], node[status="cancelled"], node[status="superseded"], node[status="suppressed"], node[status="skipped"]',
+          selector: 'node[status="cancelled"], node[status="skipped"]',
           style: { 'background-color': toneNeutralBg, 'border-color': toneNeutralBorder, 'color': toneNeutralText, 'opacity': 0.85 },
         },
-        // "Did not run" — definition-only step that was never executed
-        // (e.g. downstream of an early cancel). Dashed outline + lower
-        // opacity tell the operator: this isn't a step that ran-and-stopped,
-        // it's a step the run never reached. Overrides the neutral fill.
+        // A step the run did not come to: dashed and dimmed, so it does
+        // not read as one that ran and stopped.
         {
           selector: 'node[did_run="false"]',
           style: { 'border-style': 'dashed', 'opacity': 0.5 },
@@ -293,7 +272,19 @@
             'line-color': edgeColor,
             'target-arrow-color': edgeColor,
             'opacity': 0.85,
+            'label': 'data(label)',
+            'color': nodeText,
+            'font-size': 10.5,
+            'font-family': fontFamily,
+            'text-background-color': nodeBg,
+            'text-background-opacity': 0.9,
+            'text-background-padding': '3px',
           },
+        },
+        // A way taken on a condition; a solid one is always taken.
+        {
+          selector: 'edge[on="if"], edge[on="else"]',
+          style: { 'line-style': 'dashed' },
         },
       ],
       layout: {
@@ -328,8 +319,6 @@
       dagGraphEl.style.cursor = '';
     });
 
-    var argsByStep = dag.argsByStep || {};
-    var isRunDag = dag.isRunDag || false;
 
     function hideDagArgs() {
       if (dagArgsTitleEl) {
@@ -380,83 +369,45 @@
 
     cy.on('tap', 'node', function (evt) {
       var stepName = evt.target.data('name');
-      var entry = argsByStep[stepName];
-      var stepId = (entry && entry.step_id) || null;
-      var didRun = evt.target.data('did_run');
+      var step = dag.steps[stepName];
+      // How the step went; undefined in a definition's graph, and for a
+      // step the run did not come to.
+      var run = step.run;
 
       // Single-select highlight.
       cy.$('node.selected').removeClass('selected');
       evt.target.addClass('selected');
       selectedNode = evt.target;
 
-      if (dagArgsTitleEl) {
-        // Title block is structured HTML: a step name on top, optional
-        // started/finished meta lines, and an optional warning row for
-        // orphan steps. A divider sits between the title and args.
-        var parts = ['<div class="dag-popup-step">' + escapeHtml(stepName) + '</div>'];
-        if (isRunDag && didRun === 'true' && entry) {
-          if (entry.started_at) {
-            parts.push(
-              '<div class="dag-popup-meta">' +
-                '<span class="dag-popup-meta-label">Started</span>' +
-                '<span class="dag-popup-meta-value">' + escapeHtml(formatTsForPopup(entry.started_at)) + '</span>' +
-              '</div>'
-            );
-          }
-          if (entry.finished_at) {
-            parts.push(
-              '<div class="dag-popup-meta">' +
-                '<span class="dag-popup-meta-label">Finished</span>' +
-                '<span class="dag-popup-meta-value">' + escapeHtml(formatTsForPopup(entry.finished_at)) + '</span>' +
-              '</div>'
-            );
-          }
-        }
-        if (isRunDag && didRun === 'false') {
-          parts.push('<div class="dag-popup-warn">did not run — planned args (unresolved)</div>');
-        }
-        parts.push('<div class="dag-popup-divider"></div>');
-        dagArgsTitleEl.innerHTML = parts.join('');
-        dagArgsTitleEl.style.display = 'block';
-      }
-
-      // For a run DAG node that has resolved args/result already in
-      // entry (since pipelineRunDetailRenderer populates them from
-      // run.steps[]), render directly — no second round-trip.
-      // Definition-DAG nodes always render inline (entry carries
-      // static or sentinel data).
-      if (isRunDag && entry && (entry.args !== undefined || entry.result !== undefined)) {
-        showJsonBlock(dagArgsEl, dagArgsLabelEl, entry.args, 'Args');
-        showJsonBlock(dagResultEl, dagResultLabelEl, entry.result, 'Result');
-        if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
-        positionPopup(selectedNode);
-        return;
-      }
-
-      if (isRunDag && stepId !== null) {
-        // Fallback path — run had a step_run but the payload didn't
-        // carry args/result (older backplane / partial state).
-        dagArgsEl.classList.remove('json-block');
-        dagArgsEl.textContent = 'Loading...';
-        dagArgsEl.style.display = 'block';
-        if (dagArgsLabelEl)   { dagArgsLabelEl.style.display = 'block'; dagArgsLabelEl.textContent = 'Args'; }
-        if (dagResultLabelEl) { dagResultLabelEl.style.display = 'none'; }
-        if (dagResultEl)      { dagResultEl.style.display = 'none'; }
-        if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
-        positionPopup(selectedNode);
-        vscode.postMessage({ type: 'dagNodeClick', stepName: stepName, stepId: stepId });
-      } else {
-        // Definition-DAG path (no run) — show YAML planned args only;
-        // there is no Result for a step that never executed.
-        renderDagArgsValue(entry);
-        dagArgsEl.style.display = 'block';
-        if (dagArgsLabelEl)   { dagArgsLabelEl.style.display = 'block'; dagArgsLabelEl.textContent = didRun === 'false' ? 'Planned args' : 'Args'; }
-        if (dagResultLabelEl) { dagResultLabelEl.style.display = 'none'; }
-        if (dagResultEl)      { dagResultEl.style.display = 'none'; }
-        if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
-        positionPopup(selectedNode);
-        vscode.postMessage({ type: 'dagNodeClick', stepName: stepName, stepId: stepId });
-      }
+      var meta = run
+        ? [
+            ['Status', run.status],
+            ['Attempt', run.attempt > 0 ? String(run.attempt) : ''],
+            ['Taken by', run.taken_by],
+            ['Started', formatTsForPopup(run.started_at)],
+            ['Finished', formatTsForPopup(run.finished_at)],
+            ['Error', run.error],
+          ]
+        : [];
+      var didNotRun = evt.target.data('did_run') === 'false';
+      dagArgsTitleEl.innerHTML =
+        '<div class="dag-popup-step">' + escapeHtml(stepName) + '</div>' +
+        meta
+          .filter(function (m) { return m[1]; })
+          .map(function (m) {
+            return '<div class="dag-popup-meta">' +
+              '<span class="dag-popup-meta-label">' + m[0] + '</span>' +
+              '<span class="dag-popup-meta-value">' + escapeHtml(m[1]) + '</span>' +
+            '</div>';
+          })
+          .join('') +
+        (didNotRun ? '<div class="dag-popup-warn">did not run — args as the file says them</div>' : '') +
+        '<div class="dag-popup-divider"></div>';
+      dagArgsTitleEl.style.display = 'block';
+      showJsonBlock(dagArgsEl, dagArgsLabelEl, step.args, 'Args');
+      showJsonBlock(dagResultEl, dagResultLabelEl, run && run.result, 'Result');
+      dagPopupEl.style.display = 'block';
+      positionPopup(selectedNode);
     });
 
     // Click on empty graph area dismisses the popup.
@@ -921,7 +872,7 @@
   // ── YAML syntax highlighter ──────────────────────────────────────────────────
   //
   // Line-based, regex-driven. Handles the subset that actually shows up
-  // in our pipeline cartridges:
+  // in our workflow files:
   //   - comments (#-to-eol)
   //   - document separator (---)
   //   - list dashes
@@ -1121,36 +1072,27 @@
     if (labelEl) { labelEl.textContent = labelText; labelEl.style.display = 'block'; }
   }
 
-  // Render a value (any JSON-serializable) into the dag args panel with coloring.
-  // Unwrapping rules — surface only the step's args, not the surrounding
-  // metadata (status, attempt, started_at, ...):
-  //   - sentinel from run-DAG orphan: { definition_args, status, ... }  → take definition_args
-  //   - lazy-fetched step detail: { args, result, error, ... }          → take args
-  //   - definition-DAG static args: a plain object/scalar               → show as-is
-  function renderDagArgsValue(value) {
-    var unwrapped = value;
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      if ('definition_args' in value) {
-        unwrapped = value.definition_args;
-      } else if ('args' in value && 'status' in value) {
-        unwrapped = value.args;
-      }
-    }
-    var raw;
-    try {
-      raw = JSON.stringify(unwrapped, null, 2);
-    } catch (_e) {
-      dagArgsEl.textContent = '<unserializable>';
-      dagArgsEl.classList.remove('json-block');
-      return;
-    }
-    if (raw === undefined || raw === 'null') {
-      dagArgsEl.classList.remove('json-block');
-      dagArgsEl.textContent = '(no args)';
-      return;
-    }
-    dagArgsEl.classList.add('json-block');
-    dagArgsEl.innerHTML = formatJsonColored(raw);
+  // A trailing cell with the row's buttons, when it has any. The host asks
+  // before it acts, so a button stays live: the answer may be no.
+  function appendActions(tr, row) {
+    if (!row.actions || row.actions.length === 0) { return; }
+    const td = document.createElement('td');
+    td.style.cssText = 'white-space:nowrap; padding:2px 4px;';
+    const wrap = document.createElement('span');
+    wrap.style.cssText = 'display:inline-flex; gap:4px;';
+    row.actions.forEach(function (action) {
+      const btn = document.createElement('button');
+      btn.textContent = action.label;
+      btn.setAttribute('aria-label', action.label + ' ' + row.id);
+      btn.style.cssText = 'padding:2px 8px; font-size:0.8em; cursor:pointer; border-radius:3px; border:1px solid var(--vscode-input-border,#555); background:var(--vscode-input-background); color:var(--vscode-foreground); font-family:inherit;';
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        vscode.postMessage({ type: 'workflowAction', verb: action.verb, id: row.id });
+      });
+      wrap.appendChild(btn);
+    });
+    td.appendChild(wrap);
+    tr.appendChild(td);
   }
 
   function encodeCell(cell) {
@@ -1167,14 +1109,13 @@
         return '<span class="kv-key">' + escapeHtml(cell.value) + '</span>'
           + (cell.extra ? ': ' + escapeHtml(cell.extra) : '');
       case 'status': {
-        // Tone buckets — picked to match pipeline run / step statuses
-        // emitted by the backplane orchestrator alongside the legacy
-        // online/offline binary used by applications.
+        // Tone buckets: the statuses of workflow runs and steps, and the
+        // online/offline of applications, connectors and workers.
         const v = cell.value.toLowerCase();
         const positive = ['online', 'active', 'connected', 'ok', 'success', 'completed'];
-        const warning  = ['running', 'awaiting_event', 'cancelling', 'pending'];
-        const neutral  = ['cancelled', 'superseded', 'suppressed', 'skipped', 'idle'];
-        const danger   = ['failed', 'failed_timeout', 'offline', 'disconnected', 'error'];
+        const warning  = ['running', 'waiting', 'pending'];
+        const neutral  = ['cancelled', 'superseded', 'suppressed', 'skipped'];
+        const danger   = ['failed', 'offline', 'disconnected', 'error'];
         let cls;
         if (positive.includes(v))      { cls = 'status-online'; }
         else if (neutral.includes(v))  { cls = 'status-neutral'; }
@@ -1468,30 +1409,6 @@
       return;
     }
 
-    // ── Lazy DAG node detail (run-DAG click response) ──────────────────────────
-    if (msg.type === 'dagNodeDetail') {
-      if (dagArgsTitleEl) {
-        dagArgsTitleEl.textContent = 'Args for: ' + (msg.stepName || '');
-        dagArgsTitleEl.style.display = 'block';
-      }
-      if (msg.error) {
-        dagArgsEl.classList.remove('json-block');
-        dagArgsEl.textContent = 'Error: ' + msg.error;
-        dagArgsEl.style.display = 'block';
-        if (dagArgsLabelEl)   { dagArgsLabelEl.style.display = 'none'; }
-        if (dagResultLabelEl) { dagResultLabelEl.style.display = 'none'; }
-        if (dagResultEl)      { dagResultEl.style.display = 'none'; }
-      } else {
-        // msg.detail mirrors the inline RunStepSummary shape — split it
-        // into the two blocks the same way the tap path does.
-        var d = msg.detail || {};
-        showJsonBlock(dagArgsEl, dagArgsLabelEl, d.args, 'Args');
-        showJsonBlock(dagResultEl, dagResultLabelEl, d.result, 'Result');
-      }
-      if (dagPopupEl) { dagPopupEl.style.display = 'block'; }
-      return;
-    }
-
     if (msg.type === 'update') {
       const wasSaving = saveStatus && saveStatus.textContent === 'Saving…';
 
@@ -1539,30 +1456,7 @@
           td.innerHTML = encodeCell(cell);
           tr.appendChild(td);
         });
-        // Synthetic trailing <td> for action buttons — only appended when actions exist
-        // so tbody rows always have exactly cells.length <td>, matching thead/colgroup (Section 11.1)
-        if (row.actions && row.actions.length > 0) {
-          const actionTd = document.createElement('td');
-          actionTd.style.cssText = 'white-space:nowrap; padding:2px 4px;';
-          const actionWrap = document.createElement('span');
-          actionWrap.style.cssText = 'display:inline-flex; gap:4px;';
-          row.actions.forEach(function (action) {
-            const btn = document.createElement('button');
-            btn.textContent = action.label;
-            btn.dataset.verb = action.verb;
-            btn.dataset.runId = row.id;
-            btn.setAttribute('aria-label', action.label + ' run ' + row.id);
-            btn.style.cssText = 'padding:2px 8px; font-size:0.8em; cursor:pointer; border-radius:3px; border:1px solid var(--vscode-input-border,#555); background:var(--vscode-input-background); color:var(--vscode-foreground); font-family:inherit;';
-            btn.addEventListener('click', function (e) {
-              e.stopPropagation();
-              btn.disabled = true;
-              vscode.postMessage({ type: 'pipelineAction', verb: action.verb, runId: row.id });
-            });
-            actionWrap.appendChild(btn);
-          });
-          actionTd.appendChild(actionWrap);
-          tr.appendChild(actionTd);
-        }
+        appendActions(tr, row);
         tbodyEl.appendChild(tr);
       });
 
@@ -1800,9 +1694,7 @@
 
       // ── DAG ──
       if (msg.dag) {
-        // Tag the descriptor to tell the tap handler which mode to use
-        var dagWithFlag = Object.assign({}, msg.dag, { isRunDag: !!msg.dagIsRunDag });
-        renderDag(dagWithFlag);
+        renderDag(msg.dag);
       } else if (dagContainerEl) {
         // No DAG for this panel kind — hide container
         if (cy) { cy.stop(); cy.destroy(); cy = null; }
@@ -1810,7 +1702,7 @@
       }
 
       // ── Source pane (Tree | Text tabs) ──
-      // When the payload carries sourceCode (currently only the pipeline
+      // When the payload carries sourceCode (currently only the workflow
       // definition panel does), populate the Text view and show the tab
       // bar. Otherwise hide both — Tree stays default.
       if (typeof msg.sourceCode === 'string' && msg.sourceCode.length > 0 && dagSourceEl) {
@@ -1820,7 +1712,9 @@
           dagSourceEl.textContent = msg.sourceCode;
         }
         if (dagTabsEl) { dagTabsEl.style.display = 'flex'; }
-        setDagView('tree');
+        // A file that does not read has no graph: its text is what there is.
+        const hasGraph = !!msg.dag && msg.dag.elements.length > 0;
+        setDagView(hasGraph ? 'tree' : 'text');
       } else {
         if (dagTabsEl)   { dagTabsEl.style.display = 'none'; }
         if (dagSourceEl) { dagSourceEl.style.display = 'none'; dagSourceEl.innerHTML = ''; }
@@ -1833,37 +1727,11 @@
       extraSectionsEl.innerHTML = '';
       preDagExtraEl.innerHTML = '';
       (msg.extraSections || []).forEach(function (section) {
-        const sectionMeta = section.meta || {};
-        const isCollapsible = sectionMeta.collapsible === '1';
-        // When collapsible we use <details>/<summary> so the user
-        // can fold the section; otherwise a plain <div> with a title.
-        const wrapper = document.createElement(isCollapsible ? 'details' : 'div');
-        wrapper.className = isCollapsible ? 'extra-section extra-section-collapsible' : 'extra-section';
-        if (isCollapsible && sectionMeta.collapsedByDefault !== '1') {
-          wrapper.open = true;
-        }
-        const titleEl = document.createElement(isCollapsible ? 'summary' : 'div');
-        titleEl.className = isCollapsible ? 'extra-section-summary' : 'extra-section-title';
-        const titleText = document.createElement('span');
-        titleText.className = 'extra-section-title-text';
-        titleText.textContent = section.title || '';
-        titleEl.appendChild(titleText);
-        // Optional readonly chips next to the title (e.g. worker tags).
-        if (sectionMeta.chipsJson) {
-          let chips = [];
-          try { chips = JSON.parse(sectionMeta.chipsJson); } catch (_e) { chips = []; }
-          if (Array.isArray(chips) && chips.length > 0) {
-            const chipsWrap = document.createElement('span');
-            chipsWrap.className = 'extra-section-chips';
-            chips.forEach(function (text) {
-              const chip = document.createElement('span');
-              chip.className = 'extra-section-chip';
-              chip.textContent = String(text);
-              chipsWrap.appendChild(chip);
-            });
-            titleEl.appendChild(chipsWrap);
-          }
-        }
+        const wrapper = document.createElement('div');
+        wrapper.className = 'extra-section';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'extra-section-title';
+        titleEl.textContent = section.title || '';
         wrapper.appendChild(titleEl);
         const table = document.createElement('table');
         const sectionColumns = section.columns || [];
@@ -1886,7 +1754,7 @@
         const sectionRoutingKey = (section.meta && section.meta.routingKey) || '';
         (section.rows || []).forEach(function (row) {
           const tr = document.createElement('tr');
-          if (sectionClickable && row.id && row.id !== 'no-steps') {
+          if (sectionClickable && row.id) {
             tr.dataset.id = row.id;
             tr.dataset.clickable = '1';
             tr.dataset.routingKey = sectionRoutingKey;
@@ -1899,6 +1767,7 @@
             td.innerHTML = encodeCell(cell);
             tr.appendChild(td);
           });
+          appendActions(tr, row);
           tbody.appendChild(tr);
         });
         table.appendChild(tbody);

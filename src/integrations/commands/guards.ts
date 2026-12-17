@@ -59,16 +59,10 @@ export function isOpenDetailPanelArg(v: unknown): v is PanelOpenArgs {
       return typeof r.modelId === "string" && typeof r.label === "string"
     case "llmModelsList":
       return true
-    case "pipelineRuns":
+    case "workflowRuns":
       return typeof r.statusKey === "string" && typeof r.label === "string"
-    case "pipelineRunDetail":
-      return typeof r.runId === "string" && typeof r.pipelineName === "string"
-    case "pipelineStepDetail":
-      return (
-        typeof r.runId === "string" &&
-        typeof r.stepName === "string" &&
-        typeof r.pipelineName === "string"
-      )
+    case "workflowRunDetail":
+      return typeof r.runId === "string" && typeof r.workflowName === "string"
     case "itemDetail":
       return (
         typeof r.parentKind === "string" &&
@@ -77,9 +71,9 @@ export function isOpenDetailPanelArg(v: unknown): v is PanelOpenArgs {
         typeof r.label === "string" &&
         typeof r.item === "object"
       )
-    case "pipelineDefinitions":
+    case "workflowDefinitions":
       return true
-    case "pipelineDefinitionDetail":
+    case "workflowDefinitionDetail":
       return typeof r.name === "string"
     case "cartridge":
       return typeof r.cartridgeId === "string" && typeof r.label === "string"

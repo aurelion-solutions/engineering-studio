@@ -1,24 +1,24 @@
 // @ts-check
 /**
- * Webview script for the Trigger Pipeline Run panel.
+ * Webview script for the Trigger Workflow Run panel.
  * Plain JS, no bundler. Communicates with TriggerRunPanelController via postMessage.
  *
  * Message protocol (host → webview):
- *   { type: "pipelines", names: string[] }
+ *   { type: "workflows", names: string[] }
  *   { type: "submitOk" }          — host disposes the panel, this is a no-op guard
  *   { type: "submitError", detail: string }
- *   { type: "reload" }            — re-request loadPipelines, clear error
+ *   { type: "reload" }            — re-request loadWorkflows, clear error
  *
  * Message protocol (webview → host):
- *   { type: "loadPipelines" }
- *   { type: "submit", pipelineName: string, args: object }
+ *   { type: "loadWorkflows" }
+ *   { type: "submit", workflowName: string, args: object }
  */
 
 (function () {
   // @ts-ignore
   const vscode = acquireVsCodeApi();
 
-  const select = /** @type {HTMLSelectElement} */ (document.getElementById("pipelineName"));
+  const select = /** @type {HTMLSelectElement} */ (document.getElementById("workflowName"));
   const argsText = /** @type {HTMLTextAreaElement} */ (document.getElementById("argsText"));
   const submitBtn = /** @type {HTMLButtonElement} */ (document.getElementById("submit"));
   const errorDiv = /** @type {HTMLDivElement} */ (document.getElementById("error"));
@@ -35,12 +35,12 @@
   }
 
   /** @param {string[]} names */
-  function populatePipelines(names) {
+  function populateWorkflows(names) {
     select.innerHTML = "";
     if (names.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "No pipelines found";
+      opt.textContent = "No workflows found";
       select.appendChild(opt);
       return;
     }
@@ -93,9 +93,9 @@
 
   submitBtn.addEventListener("click", () => {
     clearError();
-    const pipelineName = select.value;
-    if (!pipelineName) {
-      showError("Please select a pipeline.");
+    const workflowName = select.value;
+    if (!workflowName) {
+      showError("Please select a workflow.");
       return;
     }
     const argsResult = parseArgsLocal();
@@ -104,7 +104,7 @@
       return;
     }
     submitBtn.disabled = true;
-    vscode.postMessage({ type: "submit", pipelineName, args: argsResult.value });
+    vscode.postMessage({ type: "submit", workflowName, args: argsResult.value });
   });
 
   window.addEventListener("message", (event) => {
@@ -113,8 +113,8 @@
       return;
     }
     switch (msg.type) {
-      case "pipelines":
-        populatePipelines(Array.isArray(msg.names) ? msg.names : []);
+      case "workflows":
+        populateWorkflows(Array.isArray(msg.names) ? msg.names : []);
         break;
       case "submitOk":
         // Panel will be disposed by host; nothing to do here.
@@ -125,10 +125,10 @@
         break;
       case "reload":
         clearError();
-        select.innerHTML = "<option value=''>Loading pipelines…</option>";
+        select.innerHTML = "<option value=''>Loading workflows…</option>";
         select.disabled = true;
         submitBtn.disabled = true;
-        vscode.postMessage({ type: "loadPipelines" });
+        vscode.postMessage({ type: "loadWorkflows" });
         break;
       default:
         break;
@@ -140,13 +140,13 @@
   // "interactive" by the time this runs — DOMContentLoaded may or may not
   // have fired yet depending on the VS Code webview engine version.
   // Use a single idempotency-guarded call to avoid double requests.
-  let _loadPipelinesRequested = false;
-  function _requestLoadPipelines() {
-    if (_loadPipelinesRequested) { return; }
-    _loadPipelinesRequested = true;
-    vscode.postMessage({ type: "loadPipelines" });
+  let _loadWorkflowsRequested = false;
+  function _requestLoadWorkflows() {
+    if (_loadWorkflowsRequested) { return; }
+    _loadWorkflowsRequested = true;
+    vscode.postMessage({ type: "loadWorkflows" });
   }
 
-  document.addEventListener("DOMContentLoaded", _requestLoadPipelines);
-  _requestLoadPipelines();
+  document.addEventListener("DOMContentLoaded", _requestLoadWorkflows);
+  _requestLoadWorkflows();
 })();

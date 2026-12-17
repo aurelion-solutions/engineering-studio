@@ -20,7 +20,6 @@ import type {
   ApplicationTargetBlock,
   ApplicationTargetFromApi,
   ArtifactBindingFromApi,
-  CancelPipelineRunResponseFromApi,
   CapabilityFromApi,
   CapabilityGrantFromApi,
   CapabilityMappingFromApi,
@@ -30,8 +29,6 @@ import type {
   ConnectorInstanceFromApi,
   ConnectorPackageFromApi,
   ConnectorTaskFromApi,
-  CreatePipelineRunRequest,
-  CreatePipelineRunResponseFromApi,
   CustomerAttributeCreatePayload,
   CustomerAttributeFromApi,
   CustomerCreatePayload,
@@ -62,13 +59,6 @@ import type {
   OwnershipAssignmentFromApi,
   OwnershipKind,
   PersonListResponse,
-  PipelineDetailFromApi,
-  PipelineRunDetailEnvelopeFromApi,
-  PipelineRunDetailFromApi,
-  PipelineRunStatus,
-  PipelineRunSummaryFromApi,
-  PipelineRunsEnvelopeFromApi,
-  PipelineSummaryFromApi,
   PlanItemsResponseFromApi,
   PlatformEventEntry,
   PlatformLogEntry,
@@ -80,11 +70,9 @@ import type {
   ResourceFromApi,
   ResourcePatchPayload,
   ResourcePrivilegeLevel,
-  RetryPipelineRunResponseFromApi,
   ScanRunFromApi,
   SodRuleConditionFromApi,
   SodRuleFromApi,
-  StepRunDetailFromApi,
   SubjectAttributeCreatePayload,
   SubjectAttributeFromApi,
   SubjectCreatePayload,
@@ -92,8 +80,13 @@ import type {
   SubjectPatchPayload,
   ThreatFactFromApi,
   ThreatFactUpsertPayload,
-  WorkerListResponseFromApi,
-  WorkerSummaryFromApi,
+  WorkflowDetailFromApi,
+  WorkflowFromApi,
+  WorkflowRunDetailFromApi,
+  WorkflowRunFromApi,
+  WorkflowRunStatus,
+  WorkflowRunsPageFromApi,
+  WorkflowWorkerFromApi,
   WorkloadFromApi,
 } from "./types"
 
@@ -1971,97 +1964,7 @@ export async function fetchPlatformLogs(params: {
   return data as PlatformLogEntry[]
 }
 
-// ─── Orchestrator: Pipeline runs ─────────────────────────────────────────────
-
-export async function fetchPipelineRuns(params: {
-  status?: PipelineRunStatus[]
-  limit?: number
-  offset?: number
-  pipeline?: string
-}): Promise<PipelineRunSummaryFromApi[]> {
-  const search = new URLSearchParams()
-  if (params.status !== undefined) {
-    for (const s of params.status) {
-      search.append("status", s)
-    }
-  }
-  if (params.pipeline !== undefined && params.pipeline !== "") {
-    search.set("pipeline", params.pipeline)
-  }
-  search.set("limit", String(params.limit ?? 100))
-  if (params.offset !== undefined && params.offset > 0) {
-    search.set("offset", String(params.offset))
-  }
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs?${search.toString()}`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    const text = await res.text().catch(() => "")
-    throw new BackplaneHttpError(
-      res.status,
-      `Pipeline runs request failed (${res.status}): ${text || res.statusText}`,
-    )
-  }
-  const data = (await res.json()) as Partial<PipelineRunsEnvelopeFromApi> & {
-    items?: unknown
-  }
-  if (!Array.isArray(data.items)) {
-    throw new Error("Pipeline runs response is not an envelope with items array")
-  }
-  return data.items as PipelineRunSummaryFromApi[]
-}
-
-export async function fetchPipelineRunDetail(runId: string): Promise<PipelineRunDetailFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    throw new BackplaneHttpError(
-      res.status,
-      `Pipeline run detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
-    )
-  }
-  const env = (await res.json()) as PipelineRunDetailEnvelopeFromApi
-  if (env.run === undefined || env.run === null) {
-    throw new Error("Pipeline run detail envelope missing 'run'")
-  }
-  return { ...env.run, steps: env.steps ?? [] }
-}
-
-export async function fetchPipelineStepDetail(
-  runId: string,
-  stepName: string,
-): Promise<StepRunDetailFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepName)}`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    throw new BackplaneHttpError(
-      res.status,
-      `Pipeline step detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
-    )
-  }
-  return res.json() as Promise<StepRunDetailFromApi>
-}
-
-/**
- * Fetch step-run detail by step UUID. Backplane's
- * `GET /api/v0/pipelines/runs/{run_id}/steps/{step}` accepts either a
- * step_name or a UUID — the handler resolves by UUID first, then by
- * name. Both call sites (DAG lazy click + named step lookup) share
- * this endpoint.
- */
-export async function fetchStepDetail(
-  runId: string,
-  stepId: string,
-): Promise<StepRunDetailFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    throw new BackplaneHttpError(
-      res.status,
-      `Step detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
-    )
-  }
-  return res.json() as Promise<StepRunDetailFromApi>
-}
+// ─── Workflows ───────────────────────────────────────────────────────────────
 
 async function _extractErrorDetail(response: Response): Promise<string> {
   try {
@@ -2083,111 +1986,127 @@ async function _extractErrorDetail(response: Response): Promise<string> {
   return response.statusText
 }
 
-export async function cancelPipelineRun(runId: string): Promise<CancelPipelineRunResponseFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/cancel`
-  const res = await safeFetch(url, { method: "POST" })
+async function workflowsRequest(
+  what: string,
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<Response> {
+  const res = await safeFetch(
+    `${getApiBaseUrl()}/api/v0${path}`,
+    body === undefined
+      ? undefined
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  )
   if (!res.ok) {
-    const detail = await _extractErrorDetail(res)
     throw new BackplaneHttpError(
       res.status,
-      `Cancel pipeline run request failed (${res.status}): ${detail}`,
+      `${what} request failed (${res.status}): ${await _extractErrorDetail(res)}`,
     )
   }
-  return res.json() as Promise<CancelPipelineRunResponseFromApi>
+  return res
 }
 
-export async function retryPipelineRun(runId: string): Promise<RetryPipelineRunResponseFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/runs/${encodeURIComponent(runId)}/retry`
-  const res = await safeFetch(url, { method: "POST" })
-  if (!res.ok) {
-    const detail = await _extractErrorDetail(res)
-    throw new BackplaneHttpError(
-      res.status,
-      `Retry pipeline run request failed (${res.status}): ${detail}`,
-    )
-  }
-  return res.json() as Promise<RetryPipelineRunResponseFromApi>
+/** Every workflow there is, those that cannot run included (`problem`). */
+export async function fetchWorkflows(): Promise<WorkflowFromApi[]> {
+  const res = await workflowsRequest("Workflows", "/workflows")
+  return ((await res.json()) as { items: WorkflowFromApi[] }).items
 }
 
-// ─── Orchestrator: Pipeline definitions + trigger ────────────────────────────
+export async function fetchWorkflowDetail(name: string): Promise<WorkflowDetailFromApi> {
+  const res = await workflowsRequest("Workflow", `/workflows/${encodeURIComponent(name)}`)
+  return res.json() as Promise<WorkflowDetailFromApi>
+}
 
-/** Structured error thrown by triggerPipelineRun on non-2xx responses. */
-export class TriggerPipelineRunError extends Error {
+/** A page of runs, newest first; `before` is the `next` of the page before. */
+export async function fetchWorkflowRuns(params: {
+  status?: WorkflowRunStatus
+  workflow?: string
+  limit: number
+  before?: string
+}): Promise<WorkflowRunsPageFromApi> {
+  const search = new URLSearchParams({ limit: String(params.limit) })
+  if (params.status !== undefined) search.set("status", params.status)
+  if (params.workflow !== undefined) search.set("workflow", params.workflow)
+  if (params.before !== undefined) search.set("before", params.before)
+  const res = await workflowsRequest("Workflow runs", `/workflow-runs?${search.toString()}`)
+  return res.json() as Promise<WorkflowRunsPageFromApi>
+}
+
+export async function fetchWorkflowRunDetail(id: string): Promise<WorkflowRunDetailFromApi> {
+  const res = await workflowsRequest("Workflow run", `/workflow-runs/${encodeURIComponent(id)}`)
+  return res.json() as Promise<WorkflowRunDetailFromApi>
+}
+
+export async function cancelWorkflowRun(id: string, by: string): Promise<WorkflowRunFromApi> {
+  const path = `/workflow-runs/${encodeURIComponent(id)}/cancel`
+  const res = await workflowsRequest("Cancel workflow run", path, { by })
+  return res.json() as Promise<WorkflowRunFromApi>
+}
+
+/** Starts a new run of what this one was given. */
+export async function runWorkflowAgain(id: string, by: string): Promise<WorkflowRunFromApi> {
+  const path = `/workflow-runs/${encodeURIComponent(id)}/again`
+  const res = await workflowsRequest("Run workflow again", path, { by })
+  return res.json() as Promise<WorkflowRunFromApi>
+}
+
+/** A person ends a step that waits. */
+export async function decideWorkflowStep(id: string, approved: boolean, by: string): Promise<void> {
+  const path = `/workflow-steps/${encodeURIComponent(id)}/decision`
+  await workflowsRequest("Workflow step decision", path, { approved, by })
+}
+
+export async function fetchWorkflowWorkers(): Promise<WorkflowWorkerFromApi[]> {
+  const res = await workflowsRequest("Workflow workers", "/workflow-workers")
+  return ((await res.json()) as { items: WorkflowWorkerFromApi[] }).items
+}
+
+/** Why a run did not start: `detail` is the backplane's own sentence, as it said it. */
+export class TriggerWorkflowRunError extends Error {
   readonly status: number
   readonly detail: string
 
   constructor(status: number, detail: string) {
-    super(`Trigger pipeline run failed (${status}): ${detail}`)
-    this.name = "TriggerPipelineRunError"
+    super(`Trigger workflow run failed (${status}): ${detail}`)
+    this.name = "TriggerWorkflowRunError"
     this.status = status
     this.detail = detail
   }
 }
 
-export async function fetchPipelines(): Promise<PipelineSummaryFromApi[]> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines`
-  const res = await safeFetch(url)
+export async function triggerWorkflowRun(
+  name: string,
+  req: { args: Record<string, unknown>; by: string },
+): Promise<WorkflowRunFromApi> {
+  const url = `${getApiBaseUrl()}/api/v0/workflows/${encodeURIComponent(name)}/runs`
+  const res = await safeFetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  })
   if (!res.ok) {
-    const text = await res.text().catch(() => "")
-    throw new BackplaneHttpError(
-      res.status,
-      `Pipelines request failed (${res.status}): ${text || res.statusText}`,
-    )
+    throw new TriggerWorkflowRunError(res.status, await _extractErrorDetail(res))
   }
-  const data: unknown = await res.json()
-  if (!Array.isArray(data)) {
-    throw new Error("Pipelines response is not a JSON array")
-  }
-  return data as PipelineSummaryFromApi[]
-}
-
-export async function fetchPipelineDetail(name: string): Promise<PipelineDetailFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/${encodeURIComponent(name)}`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    throw new BackplaneHttpError(
-      res.status,
-      `Pipeline detail request failed (${res.status}): ${await _extractErrorDetail(res)}`,
-    )
-  }
-  return res.json() as Promise<PipelineDetailFromApi>
+  return res.json() as Promise<WorkflowRunFromApi>
 }
 
 /**
- * GET /api/v0/pipelines/{name}/source — the raw YAML the loader read.
- * Backplane reads the file fresh on every call (`text/plain`), so an
- * operator who edits the file on disk between reloads sees the current
- * contents.
+ * The JSON Schema of a workflow's file, with the args of every action
+ * there is. `/.well-known/` is never under `/api/v0/`. Returns `unknown`;
+ * the object shape is checked in liveSchemaFetcher.
  */
-export async function fetchPipelineSource(name: string): Promise<string> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/${encodeURIComponent(name)}/source`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    throw new BackplaneHttpError(
-      res.status,
-      `Pipeline source request failed (${res.status}): ${await _extractErrorDetail(res)}`,
-    )
-  }
-  return res.text()
-}
-
-// ─── Pipeline schema (.well-known) ───────────────────────────────────────────
-
-/**
- * Fetch the merged pipeline JSON schema from the kernel.
- * Endpoint is unversioned by design — `/.well-known/` is never under `/api/v0/`.
- * Returns `unknown`; object-shape validation lives in liveSchemaFetcher.
- *
- * @param signal  Optional AbortSignal (e.g. from a 5s AbortController timeout).
- */
-export async function fetchPipelineSchema(signal?: AbortSignal): Promise<unknown> {
-  const url = `${getApiBaseUrl()}/.well-known/pipeline-schema.json`
+export async function fetchWorkflowSchema(signal?: AbortSignal): Promise<unknown> {
+  const url = `${getApiBaseUrl()}/.well-known/workflow-schema.json`
   const res = await safeFetch(url, { signal })
   if (!res.ok) {
     const detail = await _extractErrorDetail(res)
     throw new BackplaneHttpError(
       res.status,
-      `Pipeline schema request failed (${res.status}): ${detail}`,
+      `Workflow schema request failed (${res.status}): ${detail}`,
     )
   }
   return res.json()
@@ -2398,23 +2317,6 @@ export async function fetchAccessStateDiffCount(): Promise<AccessStateDiffCount>
   }
 }
 
-export async function triggerPipelineRun(
-  pipelineName: string,
-  req: CreatePipelineRunRequest = {},
-): Promise<CreatePipelineRunResponseFromApi> {
-  const url = `${getApiBaseUrl()}/api/v0/pipelines/${encodeURIComponent(pipelineName)}/runs`
-  const res = await safeFetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
-  })
-  if (res.ok) {
-    return res.json() as Promise<CreatePipelineRunResponseFromApi>
-  }
-  const detail = await _extractErrorDetail(res)
-  throw new TriggerPipelineRunError(res.status, detail)
-}
-
 // ─── Cartridges ──────────────────────────────────────────────────────────────
 
 export async function fetchCartridges(): Promise<CartridgeListItemFromApi[]> {
@@ -2445,19 +2347,6 @@ export async function fetchCartridgeDetail(id: string): Promise<CartridgeDetailF
   return res.json() as Promise<CartridgeDetailFromApi>
 }
 
-export async function fetchCartridgePipelines(id: string): Promise<CartridgeFileItemFromApi[]> {
-  const url = `${getApiBaseUrl()}/api/v0/cartridges/${encodeURIComponent(id)}/pipelines`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    throw new BackplaneHttpError(
-      res.status,
-      `Cartridge pipelines request failed (${res.status}): ${await _extractErrorDetail(res)}`,
-    )
-  }
-  const data: unknown = await res.json()
-  return Array.isArray(data) ? (data as CartridgeFileItemFromApi[]) : []
-}
-
 export async function fetchCartridgePolicies(id: string): Promise<CartridgeFileItemFromApi[]> {
   const url = `${getApiBaseUrl()}/api/v0/cartridges/${encodeURIComponent(id)}/policies`
   const res = await safeFetch(url)
@@ -2469,19 +2358,4 @@ export async function fetchCartridgePolicies(id: string): Promise<CartridgeFileI
   }
   const data: unknown = await res.json()
   return Array.isArray(data) ? (data as CartridgeFileItemFromApi[]) : []
-}
-
-// ─── Workers (derived) ───────────────────────────────────────────────────────
-
-export async function fetchWorkers(): Promise<WorkerSummaryFromApi[]> {
-  const url = `${getApiBaseUrl()}/api/v0/workers`
-  const res = await safeFetch(url)
-  if (!res.ok) {
-    throw new BackplaneHttpError(
-      res.status,
-      `Workers request failed (${res.status}): ${await _extractErrorDetail(res)}`,
-    )
-  }
-  const data = (await res.json()) as Partial<WorkerListResponseFromApi>
-  return Array.isArray(data.items) ? (data.items as WorkerSummaryFromApi[]) : []
 }

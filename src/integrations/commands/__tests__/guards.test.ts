@@ -96,11 +96,11 @@ describe("isOpenDetailPanelArg", () => {
     assert.strictEqual(isOpenDetailPanelArg({ kind: "events", domain: "platform" }), false)
   })
 
-  it("isOpenDetailPanelArg_accepts_valid_pipelineRuns", () => {
+  it("isOpenDetailPanelArg_accepts_valid_workflowRuns", () => {
     assert.strictEqual(
       isOpenDetailPanelArg({
-        kind: "pipelineRuns",
-        ctxKey: "pipeline-runs:running",
+        kind: "workflowRuns",
+        ctxKey: "workflow-runs:running",
         statusKey: "running",
         label: "Running",
       }),
@@ -108,48 +108,23 @@ describe("isOpenDetailPanelArg", () => {
     )
   })
 
-  it("isOpenDetailPanelArg_rejects_pipelineRuns_missing_statusKey", () => {
+  it("isOpenDetailPanelArg_rejects_workflowRuns_missing_statusKey", () => {
     assert.strictEqual(
       isOpenDetailPanelArg({
-        kind: "pipelineRuns",
-        ctxKey: "pipeline-runs:running",
+        kind: "workflowRuns",
+        ctxKey: "workflow-runs:running",
         label: "Running",
       }),
       false,
     )
   })
 
-  it("isOpenDetailPanelArg_rejects_pipelineRuns_missing_label", () => {
+  it("isOpenDetailPanelArg_rejects_workflowRuns_missing_label", () => {
     assert.strictEqual(
       isOpenDetailPanelArg({
-        kind: "pipelineRuns",
-        ctxKey: "pipeline-runs:running",
+        kind: "workflowRuns",
+        ctxKey: "workflow-runs:running",
         statusKey: "running",
-      }),
-      false,
-    )
-  })
-
-  it("isOpenDetailPanelArg_accepts_valid_pipelineStepDetail", () => {
-    assert.strictEqual(
-      isOpenDetailPanelArg({
-        kind: "pipelineStepDetail",
-        ctxKey: "step:run-1:fetch-data",
-        runId: "run-1",
-        stepName: "fetch-data",
-        pipelineName: "my-pipeline",
-      }),
-      true,
-    )
-  })
-
-  it("isOpenDetailPanelArg_rejects_pipelineStepDetail_missing_stepName", () => {
-    assert.strictEqual(
-      isOpenDetailPanelArg({
-        kind: "pipelineStepDetail",
-        ctxKey: "step:run-1:fetch-data",
-        runId: "run-1",
-        pipelineName: "my-pipeline",
       }),
       false,
     )

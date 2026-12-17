@@ -67,7 +67,7 @@ function restoreFetch(): void {
 type Module = {
   BackplaneUnreachableError: new (cause: unknown) => Error & { cause: unknown }
   fetchApplications: () => Promise<unknown>
-  fetchPipelineSchema: (signal?: AbortSignal) => Promise<unknown>
+  fetchWorkflowSchema: (signal?: AbortSignal) => Promise<unknown>
 }
 
 describe("safeFetch wrapper", () => {
@@ -164,13 +164,13 @@ describe("safeFetch wrapper", () => {
     })
 
     clearModuleCache()
-    const { fetchPipelineSchema, BackplaneUnreachableError } = require(CLIENT_PATH) as Module
+    const { fetchWorkflowSchema, BackplaneUnreachableError } = require(CLIENT_PATH) as Module
 
     const ctrl = new AbortController()
     ctrl.abort()
 
     await assert.rejects(
-      () => fetchPipelineSchema(ctrl.signal),
+      () => fetchWorkflowSchema(ctrl.signal),
       (err: unknown) => {
         assert.ok(err instanceof Error)
         assert.equal((err as Error).name, "AbortError")

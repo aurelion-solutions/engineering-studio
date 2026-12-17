@@ -17,7 +17,7 @@ export class CartridgeNode extends vscode.TreeItem {
     this.iconPath = new vscode.ThemeIcon("package")
     // Counts shown as TreeItem description — right-aligned dim text.
     const parts: string[] = []
-    parts.push(`${item.pipeline_count} pipeline${item.pipeline_count === 1 ? "" : "s"}`)
+    parts.push(`${item.workflow_count} workflow${item.workflow_count === 1 ? "" : "s"}`)
     parts.push(`${item.policy_count} polic${item.policy_count === 1 ? "y" : "ies"}`)
     this.description = parts.join(" · ")
     this.tooltip = `${item.id}\n${this.description}`

@@ -101,45 +101,38 @@ function makeChannel() {
 
 // ─── API stubs ────────────────────────────────────────────────────────────────
 
-type FetchPipelinesFn = () => Promise<{ name: string }[]>
-type TriggerPipelineRunFn = (
-  pipelineName: string,
-  req?: {
-    args?: Record<string, unknown> | undefined
-    pipeline_version?: number
-  },
-) => Promise<{
-  run_id: string
-  status: string
-  pipeline_version: number
-  created: boolean
-}>
+type FetchWorkflowsFn = () => Promise<{ name: string; problem: string }[]>
+type TriggerWorkflowRunFn = (
+  workflowName: string,
+  req: { args: Record<string, unknown>; by: string },
+) => Promise<{ id: string }>
 
-let fetchPipelinesStub: FetchPipelinesFn = async () => [{ name: "pipe-a" }, { name: "pipe-b" }]
+let fetchWorkflowsStub: FetchWorkflowsFn = async () => [
+  { name: "pipe-a", problem: "" },
+  { name: "pipe-b", problem: "" },
+  { name: "broken", problem: "not a workflow: it has no steps" },
+]
 
-let triggerPipelineRunStub: TriggerPipelineRunFn = async () => ({
-  run_id: "run-001",
-  status: "pending",
-  pipeline_version: 1,
-  created: true,
+let triggerWorkflowRunStub: TriggerWorkflowRunFn = async () => ({
+  id: "run-001",
 })
 
-class TriggerPipelineRunErrorStub extends Error {
+class TriggerWorkflowRunErrorStub extends Error {
   status: number
   detail: string
   constructor(status: number, detail: string) {
-    super(`Trigger pipeline run failed (${status}): ${detail}`)
-    this.name = "TriggerPipelineRunError"
+    super(`Trigger workflow run failed (${status}): ${detail}`)
+    this.name = "TriggerWorkflowRunError"
     this.status = status
     this.detail = detail
   }
 }
 
 const platformClientStub = {
-  fetchPipelines: (...args: Parameters<FetchPipelinesFn>) => fetchPipelinesStub(...args),
-  triggerPipelineRun: (...args: Parameters<TriggerPipelineRunFn>) =>
-    triggerPipelineRunStub(...args),
-  TriggerPipelineRunError: TriggerPipelineRunErrorStub,
+  fetchWorkflows: (...args: Parameters<FetchWorkflowsFn>) => fetchWorkflowsStub(...args),
+  triggerWorkflowRun: (...args: Parameters<TriggerWorkflowRunFn>) =>
+    triggerWorkflowRunStub(...args),
+  TriggerWorkflowRunError: TriggerWorkflowRunErrorStub,
   getApiBaseUrl: () => "http://localhost:8000",
 }
 
@@ -218,7 +211,7 @@ const TRIGGER_FORM_MODEL_PATH = path.resolve(
   "..",
   "..",
   "integrations",
-  "pipelines",
+  "workflows",
   "triggerForm",
   "triggerFormModel.js",
 )
@@ -240,6 +233,7 @@ type ControllerModule = {
   TriggerRunPanelController: new (opts: {
     extensionChannel: FakeLogChannel
     extensionUri: unknown
+    person: () => Promise<string>
   }) => {
     openOrReveal: () => void
     dispose: () => void
@@ -270,12 +264,13 @@ describe("TriggerRunPanelController", () => {
     loggedInfoArgs = []
     loggedErrorArgs = []
     currentFakePanel = undefined
-    fetchPipelinesStub = async () => [{ name: "pipe-a" }, { name: "pipe-b" }]
-    triggerPipelineRunStub = async () => ({
-      run_id: "run-001",
-      status: "pending",
-      pipeline_version: 1,
-      created: true,
+    fetchWorkflowsStub = async () => [
+      { name: "pipe-a", problem: "" },
+      { name: "pipe-b", problem: "" },
+      { name: "broken", problem: "not a workflow: it has no steps" },
+    ]
+    triggerWorkflowRunStub = async () => ({
+      id: "run-001",
     })
     installMocks()
   })
@@ -291,6 +286,7 @@ describe("TriggerRunPanelController", () => {
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
@@ -304,6 +300,7 @@ describe("TriggerRunPanelController", () => {
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
@@ -314,42 +311,44 @@ describe("TriggerRunPanelController", () => {
     ctrl.dispose()
   })
 
-  it("loadPipelines message → posts {type:'pipelines', names} with pipeline names", async () => {
+  it("loadWorkflows message → posts {type:'workflows', names} with the names of those that can run", async () => {
     clearModuleCache()
     const { TriggerRunPanelController } = require(CONTROLLER_PATH) as ControllerModule
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
 
-    await ctrl._handleMessage({ type: "loadPipelines" })
+    await ctrl._handleMessage({ type: "loadWorkflows" })
     await flushMicrotasks()
 
-    const pipelinesMsg = postedMessages.find(
+    const workflowsMsg = postedMessages.find(
       (m) =>
-        typeof m === "object" && m !== null && (m as Record<string, unknown>).type === "pipelines",
+        typeof m === "object" && m !== null && (m as Record<string, unknown>).type === "workflows",
     )
-    assert.ok(pipelinesMsg !== undefined, "should post a 'pipelines' message")
-    const msg = pipelinesMsg as Record<string, unknown>
+    assert.ok(workflowsMsg !== undefined, "should post a 'workflows' message")
+    const msg = workflowsMsg as Record<string, unknown>
     assert.deepEqual(msg.names, ["pipe-a", "pipe-b"])
     ctrl.dispose()
   })
 
-  it("submit happy path → calls triggerPipelineRun, executes refreshPipelines, disposes panel", async () => {
+  it("submit happy path → calls triggerWorkflowRun, executes refreshWorkflows, disposes panel", async () => {
     clearModuleCache()
     const { TriggerRunPanelController } = require(CONTROLLER_PATH) as ControllerModule
     const channel = makeChannel()
     const ctrl = new TriggerRunPanelController({
       extensionChannel: channel,
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
 
     const args = { env: "prod" }
-    await ctrl._handleMessage({ type: "submit", pipelineName: "pipe-a", args })
+    await ctrl._handleMessage({ type: "submit", workflowName: "pipe-a", args })
     await flushMicrotasks()
 
     const okMsg = postedMessages.find(
@@ -358,8 +357,8 @@ describe("TriggerRunPanelController", () => {
     )
     assert.ok(okMsg !== undefined, "should post submitOk")
     assert.ok(
-      executedCommands.includes("aurelion.refreshPipelines"),
-      "should execute refreshPipelines",
+      executedCommands.includes("aurelion.refreshWorkflows"),
+      "should execute refreshWorkflows",
     )
     // Panel should have been disposed (disposeCount >= 1 after ctrl.dispose in cleanup)
     assert.ok(disposeCount >= 1, "panel dispose should have been called")
@@ -372,6 +371,7 @@ describe("TriggerRunPanelController", () => {
     const ctrl = new TriggerRunPanelController({
       extensionChannel: channel,
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
@@ -379,7 +379,7 @@ describe("TriggerRunPanelController", () => {
     const sensitiveArgs = { secret_token: "SUPER_SECRET_VALUE_XYZ" }
     await ctrl._handleMessage({
       type: "submit",
-      pipelineName: "pipe-a",
+      workflowName: "pipe-a",
       args: sensitiveArgs,
     })
     await flushMicrotasks()
@@ -398,13 +398,14 @@ describe("TriggerRunPanelController", () => {
 
   it("submit with server 422 → posts submitError with detail, does NOT dispose, does NOT call refresh", async () => {
     clearModuleCache()
-    triggerPipelineRunStub = async () => {
-      throw new TriggerPipelineRunErrorStub(422, "pipeline 'pipe-a' validation error")
+    triggerWorkflowRunStub = async () => {
+      throw new TriggerWorkflowRunErrorStub(422, "workflow 'pipe-a' validation error")
     }
     const { TriggerRunPanelController } = require(CONTROLLER_PATH) as ControllerModule
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
@@ -412,7 +413,7 @@ describe("TriggerRunPanelController", () => {
 
     await ctrl._handleMessage({
       type: "submit",
-      pipelineName: "pipe-a",
+      workflowName: "pipe-a",
       args: {},
     })
     await flushMicrotasks()
@@ -424,10 +425,10 @@ describe("TriggerRunPanelController", () => {
         (m as Record<string, unknown>).type === "submitError",
     )
     assert.ok(errMsg !== undefined, "should post submitError")
-    assert.equal((errMsg as Record<string, unknown>).detail, "pipeline 'pipe-a' validation error")
+    assert.equal((errMsg as Record<string, unknown>).detail, "workflow 'pipe-a' validation error")
     assert.ok(
-      !executedCommands.includes("aurelion.refreshPipelines"),
-      "should NOT execute refreshPipelines on 422",
+      !executedCommands.includes("aurelion.refreshWorkflows"),
+      "should NOT execute refreshWorkflows on 422",
     )
     assert.equal(disposeCount, initialDisposeCount, "panel should NOT be disposed on 422")
 
@@ -436,20 +437,21 @@ describe("TriggerRunPanelController", () => {
 
   it("submit with generic 5xx → posts submitError with error message, no refresh", async () => {
     clearModuleCache()
-    triggerPipelineRunStub = async () => {
-      throw new TriggerPipelineRunErrorStub(500, "internal server error")
+    triggerWorkflowRunStub = async () => {
+      throw new TriggerWorkflowRunErrorStub(500, "internal server error")
     }
     const { TriggerRunPanelController } = require(CONTROLLER_PATH) as ControllerModule
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
 
     await ctrl._handleMessage({
       type: "submit",
-      pipelineName: "pipe-a",
+      workflowName: "pipe-a",
       args: {},
     })
     await flushMicrotasks()
@@ -462,28 +464,26 @@ describe("TriggerRunPanelController", () => {
     )
     assert.ok(errMsg !== undefined, "should post submitError on 5xx")
     assert.ok(
-      !executedCommands.includes("aurelion.refreshPipelines"),
-      "should NOT execute refreshPipelines on 5xx",
+      !executedCommands.includes("aurelion.refreshWorkflows"),
+      "should NOT execute refreshWorkflows on 5xx",
     )
     ctrl.dispose()
   })
 
-  it("submit with tampered args (array instead of object) → posts submitError, does NOT call triggerPipelineRun", async () => {
+  it("submit with tampered args (array instead of object) → posts submitError, does NOT call triggerWorkflowRun", async () => {
     clearModuleCache()
     let triggerCallCount = 0
-    triggerPipelineRunStub = async () => {
+    triggerWorkflowRunStub = async () => {
       triggerCallCount++
       return {
-        run_id: "run-001",
-        status: "pending",
-        pipeline_version: 1,
-        created: true,
+        id: "run-001",
       }
     }
     const { TriggerRunPanelController } = require(CONTROLLER_PATH) as ControllerModule
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
@@ -491,7 +491,7 @@ describe("TriggerRunPanelController", () => {
     // Simulate tampered postMessage: args is an array, not an object
     await ctrl._handleMessage({
       type: "submit",
-      pipelineName: "pipe-a",
+      workflowName: "pipe-a",
       args: [1, 2, 3] as unknown as Record<string, unknown>,
     })
     await flushMicrotasks()
@@ -503,10 +503,10 @@ describe("TriggerRunPanelController", () => {
         (m as Record<string, unknown>).type === "submitError",
     )
     assert.ok(errMsg !== undefined, "should post submitError for tampered array args")
-    assert.equal(triggerCallCount, 0, "triggerPipelineRun must NOT be called for invalid args")
+    assert.equal(triggerCallCount, 0, "triggerWorkflowRun must NOT be called for invalid args")
     assert.ok(
-      !executedCommands.includes("aurelion.refreshPipelines"),
-      "should NOT execute refreshPipelines for invalid args",
+      !executedCommands.includes("aurelion.refreshWorkflows"),
+      "should NOT execute refreshWorkflows for invalid args",
     )
     ctrl.dispose()
   })
@@ -517,6 +517,7 @@ describe("TriggerRunPanelController", () => {
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()
@@ -539,6 +540,7 @@ describe("TriggerRunPanelController", () => {
     const ctrl = new TriggerRunPanelController({
       extensionChannel: makeChannel(),
       extensionUri: makeExtensionUri(),
+      person: async () => "ann",
     })
     ctrl.openOrReveal()
     await flushMicrotasks()

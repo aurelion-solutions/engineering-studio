@@ -19,8 +19,8 @@ function render(): string {
 }
 
 describe("renderTriggerRunPanelHtml", () => {
-  it('contains <select id="pipelineName">', () => {
-    assert.ok(render().includes('<select id="pipelineName"'))
+  it('contains <select id="workflowName">', () => {
+    assert.ok(render().includes('<select id="workflowName"'))
   })
 
   it('contains <textarea id="argsText">', () => {

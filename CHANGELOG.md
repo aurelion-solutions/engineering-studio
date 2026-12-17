@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **Workflows view**, over the backplane's workflow engine: runs by status, **All workflows** and **Workers**. A workflow opens as a graph of its steps and the ways between them, with its triggers and runs; one that cannot run says why. A run shows each step's status, attempt, worker, arguments, result and error.
+- **Approve / Refuse** a step that waits for a person, **Cancel** a run and **Run again**, from the run's panel. The decision is signed with the signed-in account, or the OS user where the backplane has no sign-in.
+- Completion and checks for `**/workflows/*.yaml`, from the backplane's own schema or the bundled `schemas/aurelion-workflow.schema.json`.
 - **Backplane switcher.** The setting `aurelion.engineeringStudio.backplane` names several backplanes and the one in use (`current_backplane`); the status bar shows it, and a click or **Aurelion: Switch backplane** picks another.
 - **Signing in to a backplane.** A backplane's `issuer` (Glyph) is where a person signs in: the browser sign-in (authorization code with PKCE, client `studio`) comes back to VS Code, the session shows under Accounts, and every request carries its token. Sessions are kept one per backplane and dropped when the backplane's `issuer` changes. A 401 asks to sign in; **Aurelion: Sign in to backplane** signs in at any time.
 - Connectors view: **Registered** and **Agent packages** groups; **Add agent package…** uploads a package, **Remove package…** removes one.
@@ -41,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Removed
 
+- The Pipelines view, its commands, panels and schema, with everything the workflow engine has no counterpart for: the separate step panel, slots and the content-hash drift warning.
 - The setting `aurelion.engineeringStudio.apiBaseUrl`: its address is now a backplane under `aurelion.engineeringStudio.backplane`.
 - The unused `connectorInstancesMapper` and `connectorIcon` helpers under
   `integrations/applications/`, and the unused `isConnectorNode` guard.

@@ -1,14 +1,14 @@
 import * as vscode from "vscode"
 import { describeFailure } from "../api/errors"
 import {
-  cancelPipelineRun,
+  cancelWorkflowRun,
+  decideWorkflowStep,
   fetchApplications,
   fetchApplicationTarget,
   fetchCapabilities,
   fetchCapabilityGrants,
   fetchCapabilityMappings,
   fetchCartridgeDetail,
-  fetchCartridgePipelines,
   fetchCartridgePolicies,
   fetchCustomers,
   fetchEmployeeRecordAttributes,
@@ -26,12 +26,6 @@ import {
   fetchOrgUnits,
   fetchPersonAttributes,
   fetchPersons,
-  fetchPipelineDetail,
-  fetchPipelineRunDetail,
-  fetchPipelineRuns,
-  fetchPipelineSource,
-  fetchPipelineStepDetail,
-  fetchPipelines,
   fetchPlatformEvents,
   fetchPlatformLogs,
   fetchPrincipal,
@@ -40,17 +34,20 @@ import {
   fetchScanRuns,
   fetchSodRuleConditions,
   fetchSodRules,
-  fetchStepDetail,
-  fetchWorkers,
+  fetchWorkflowDetail,
+  fetchWorkflowRunDetail,
+  fetchWorkflowRuns,
+  fetchWorkflows,
+  fetchWorkflowWorkers,
   fetchWorkloadAttributes,
   fetchWorkloads,
   lockPrincipal,
-  retryPipelineRun,
+  runWorkflowAgain,
   setApplicationTarget,
   unlockPrincipal,
   updateApplication,
 } from "../api/platformClient"
-import type { ApplicationFromApi, PipelineRunStatus, PipelineRunSummaryFromApi } from "../api/types"
+import type { ApplicationFromApi, WorkflowRunFromApi } from "../api/types"
 import type { AccessAnalysisCategoryFetcherName } from "../integrations/accessAnalysis/accessAnalysisCategories"
 import { ACCESS_ANALYSIS_CATEGORIES } from "../integrations/accessAnalysis/accessAnalysisCategories"
 import { buildTargetBlock, type FieldInput } from "../integrations/applications/targetForm"
@@ -67,8 +64,6 @@ import {
   markPanelAsPreview,
   rememberAurelionColumn,
 } from "./panelLifecycle"
-import type { PipelineActionMsg } from "./pipelineActionDispatch"
-import { dispatchPipelineAction } from "./pipelineActionDispatch"
 import type {
   AppBody,
   AppHeader,
@@ -79,6 +74,8 @@ import type {
   PanelRow,
   Section,
 } from "./types"
+import type { WorkflowActionMsg } from "./workflowActionDispatch"
+import { dispatchWorkflowAction, isWorkflowActionVerb } from "./workflowActionDispatch"
 
 type InventoryFetcher = () => Promise<unknown[]>
 
@@ -147,7 +144,7 @@ import {
 } from "./renderers/applicationRenderer"
 import {
   buildCartridgeEntityHeader,
-  buildPipelinesSection,
+  buildCartridgeWorkflowsSection,
   buildPoliciesSection,
 } from "./renderers/cartridgeDetailRenderer"
 import { buildEventsRows, eventsColumns } from "./renderers/eventsListRenderer"
@@ -167,32 +164,35 @@ import {
   llmModelColumns,
 } from "./renderers/llmModelRenderer"
 import { buildLogsRows, logsColumns } from "./renderers/logsListRenderer"
-import type { DagDescriptor } from "./renderers/pipelineDefinitionDetailRenderer"
 import {
-  buildPipelineDefinitionDag,
-  buildPipelineDefinitionEntityHeader,
-  buildPipelineDefinitionRunsSection,
-  buildPipelineDefinitionTriggersSection,
-} from "./renderers/pipelineDefinitionDetailRenderer"
-import {
-  buildPipelineDefinitionsRows,
-  pipelineDefinitionsColumns,
-} from "./renderers/pipelineDefinitionsListRenderer"
-import {
-  buildPipelineRunArgsSection,
-  buildPipelineRunDag,
-  buildPipelineRunEntityHeader,
-  TERMINAL_RUN_STATUSES,
-} from "./renderers/pipelineRunDetailRenderer"
-import { pickRunListRenderer } from "./renderers/pipelineRunsListRenderer"
-import {
-  buildPipelineStepDetailHeaderRows,
-  pipelineStepDetailHeaderColumns,
-} from "./renderers/pipelineStepDetailRenderer"
-import {
-  buildProcessSections,
+  buildWorkerSections,
   buildWorkersOverviewHeader,
 } from "./renderers/workersOverviewRenderer"
+import {
+  buildWorkflowDag,
+  buildWorkflowRunDag,
+  type DagDescriptor,
+  EMPTY_DAG,
+} from "./renderers/workflowDag"
+import {
+  buildWorkflowEntityHeader,
+  buildWorkflowRunsSection,
+  buildWorkflowTriggersSection,
+} from "./renderers/workflowDefinitionDetailRenderer"
+import {
+  buildWorkflowDefinitionsRows,
+  workflowDefinitionsColumns,
+} from "./renderers/workflowDefinitionsListRenderer"
+import {
+  buildWorkflowRunArgsSection,
+  buildWorkflowRunEntityHeader,
+  buildWorkflowRunStepsSection,
+} from "./renderers/workflowRunDetailRenderer"
+import {
+  buildWorkflowRunsRows,
+  TERMINAL_RUN_STATUSES,
+  workflowRunsColumns,
+} from "./renderers/workflowRunsListRenderer"
 
 export type { PanelOpenArgs }
 
@@ -200,6 +200,8 @@ export interface DetailPanelControllerOptions {
   readonly extensionChannel: vscode.LogOutputChannel
   readonly refreshSecondsProvider: () => number
   readonly extensionUri: vscode.Uri
+  /** Who acts on a workflow: told to the backplane with every action. */
+  readonly person: () => Promise<string>
 }
 
 type PanelEntry = {
@@ -243,19 +245,22 @@ export class DetailPanelController implements vscode.Disposable {
   private readonly extensionChannel: vscode.LogOutputChannel
   private readonly refreshSecondsProvider: () => number
   private readonly extensionUri: vscode.Uri
+  private readonly person: () => Promise<string>
   // Maps panel key → last fetched raw items (for row-click drill-down)
   private readonly _itemCache = new Map<string, Record<string, unknown>[]>()
   /**
-   * Pagination state, keyed by the same `${kind}:${ctxKey}` key as `panels`.
+   * Where the runs of a workflow's panel are paged to, keyed as `panels`:
+   * the `before` of each page gone past, and of the one after this.
    * Cleared with the panel.
    */
-  private readonly _pageState = new Map<string, { runsPage: number }>()
-  private static readonly PIPELINE_RUNS_PAGE_SIZE = 20
+  private readonly _runsPages = new Map<string, { before: string[]; next: string }>()
+  private static readonly WORKFLOW_RUNS_PAGE_SIZE = 20
 
   constructor(options: DetailPanelControllerOptions) {
     this.extensionChannel = options.extensionChannel
     this.refreshSecondsProvider = options.refreshSecondsProvider
     this.extensionUri = options.extensionUri
+    this.person = options.person
   }
 
   openOrReveal(
@@ -333,11 +338,7 @@ export class DetailPanelController implements vscode.Disposable {
         payload?: Record<string, unknown>
         id?: string
         verb?: string
-        runId?: string
         section?: string
-        stepName?: string
-        stepId?: string | null
-        message?: string
         tab?: string
         text?: string
         actionId?: string
@@ -391,91 +392,13 @@ export class DetailPanelController implements vscode.Disposable {
           }
           return
         }
-        if (msg.type === "dagWarning" && typeof msg.message === "string") {
-          this.extensionChannel.warn(`[DAG] ${msg.message}`)
-          return
-        }
-        if (msg.type === "dagNodeClick" && typeof msg.stepName === "string") {
-          this.extensionChannel.info(
-            `DetailPanelController: dagNodeClick step="${msg.stepName}" panel="${key}"`,
-          )
-          // Lazy fetch for run-detail DAG node click. When stepId is null
-          // (orphan node — step never executed), the webview already has the
-          // sentinel including planned `definition_args` and renders it
-          // directly; we skip the round-trip and don't send `dagNodeDetail`
-          // (which would overwrite the richer client-side payload).
-          if (args.kind === "pipelineRunDetail") {
-            const stepId = msg.stepId ?? null
-            const stepName = msg.stepName
-            if (stepId === null) {
-              // No-op — webview handles orphan node locally.
-            } else {
-              try {
-                const detail = await fetchStepDetail(args.runId, stepId)
-                void entry.panel.webview.postMessage({
-                  type: "dagNodeDetail",
-                  stepName,
-                  detail: {
-                    args: detail.args,
-                    result: detail.result,
-                    error: detail.error,
-                    status: detail.status,
-                    attempt: detail.attempt,
-                    started_at: detail.started_at,
-                    finished_at: detail.finished_at,
-                  },
-                })
-              } catch (err) {
-                this.extensionChannel.error(
-                  `DetailPanelController: fetchStepDetail error for step=${stepId}`,
-                  String(err),
-                )
-                void entry.panel.webview.postMessage({
-                  type: "dagNodeDetail",
-                  stepName,
-                  error: describeFailure(err),
-                })
-              }
-            }
-          }
-          return
-        }
         if (
-          msg.type === "pipelineAction" &&
-          (msg.verb === "cancel" || msg.verb === "retry") &&
-          typeof msg.runId === "string"
+          msg.type === "workflowAction" &&
+          isWorkflowActionVerb(msg.verb) &&
+          typeof msg.id === "string"
         ) {
-          const actionMsg: PipelineActionMsg = {
-            verb: msg.verb,
-            runId: msg.runId,
-          }
-          await dispatchPipelineAction(
-            {
-              cancelFn: cancelPipelineRun,
-              retryFn: retryPipelineRun,
-              confirm: async (prompt) => {
-                const answer = await vscode.window.showWarningMessage(
-                  prompt,
-                  { modal: true },
-                  "Confirm",
-                )
-                return answer === "Confirm"
-              },
-              showInfo: (message) => {
-                void vscode.window.showInformationMessage(message)
-              },
-              showError: (message) => {
-                void vscode.window.showErrorMessage(message)
-              },
-              logError: (message) => {
-                this.extensionChannel.error(`DetailPanelController: pipeline action error`, message)
-              },
-              refresh: () => {
-                void this._refresh(key, args)
-              },
-            },
-            actionMsg,
-          )
+          await this._workflowAction(key, args, { verb: msg.verb, id: msg.id })
+          return
         }
         if (msg.type === "patch" && msg.appId && msg.payload) {
           try {
@@ -494,18 +417,15 @@ export class DetailPanelController implements vscode.Disposable {
         }
         if (
           msg.type === "stepClick" &&
-          msg.section === "cartridgePipeline" &&
+          msg.section === "cartridgeWorkflow" &&
           typeof msg.id === "string" &&
           msg.id.length > 0 &&
           args.kind === "cartridge"
         ) {
-          // Pipelines section in a Cartridge panel — open the same panel
-          // the Pipelines → Definitions list opens (full DAG, triggers,
-          // schema). row.id is already the pipeline-registry name.
           this.openOrReveal(
             {
-              kind: "pipelineDefinitionDetail",
-              ctxKey: `pipeline-def:${msg.id}`,
+              kind: "workflowDefinitionDetail",
+              ctxKey: `workflow-def:${msg.id}`,
               name: msg.id,
             },
             { drillDown: true, fromPanel: entry.panel },
@@ -514,96 +434,41 @@ export class DetailPanelController implements vscode.Disposable {
         }
         if (
           msg.type === "stepClick" &&
-          msg.section === "pipelineDefinitionRun" &&
+          msg.section === "workflowRun" &&
           typeof msg.id === "string" &&
-          msg.id.length > 0 &&
-          args.kind === "pipelineDefinitionDetail"
+          args.kind === "workflowDefinitionDetail"
         ) {
-          // Runs section in the definition panel — drill into the run.
-          const runs = this._itemCache.get(key) ?? []
-          const run = runs.find((r) => String(r.id) === msg.id)
-          if (!run) {
-            return
-          }
-          this.openOrReveal(
-            {
-              kind: "pipelineRunDetail",
-              ctxKey: `run:${msg.id}`,
-              runId: msg.id,
-              pipelineName: String(run.pipeline_name ?? args.name),
-              status: run.status as PipelineRunStatus | undefined,
-            },
-            { drillDown: true, fromPanel: entry.panel },
-          )
-          return
-        }
-        if (
-          msg.type === "itemClick" &&
-          typeof msg.id === "string" &&
-          msg.id.length > 0 &&
-          args.kind === "workers"
-        ) {
-          // Slot row in a process accordion — drill into the run that
-          // slot currently holds. Cache stores the WorkerSummary list
-          // keyed by worker_id (row id).
-          const slots = this._itemCache.get(key) ?? []
-          const slot = slots.find((s) => String(s.worker_id) === msg.id)
-          const runId = slot?.current_run_id
-          const pipelineName = slot?.current_pipeline_name
-          if (typeof runId !== "string" || runId.length === 0) {
-            return
-          }
-          this.openOrReveal(
-            {
-              kind: "pipelineRunDetail",
-              ctxKey: `run:${runId}`,
-              runId,
-              pipelineName: typeof pipelineName === "string" ? pipelineName : runId.slice(0, 8),
-              status: "running" as PipelineRunStatus,
-            },
-            { drillDown: true, fromPanel: entry.panel },
-          )
+          this._openRun(key, msg.id, entry.panel)
           return
         }
         if (
           msg.type === "pageChange" &&
-          msg.section === "pipelineDefinitionRun" &&
-          args.kind === "pipelineDefinitionDetail" &&
+          msg.section === "workflowRun" &&
+          args.kind === "workflowDefinitionDetail" &&
           (msg.delta === 1 || msg.delta === -1)
         ) {
-          const cur = this._pageState.get(key)?.runsPage ?? 0
-          const next = Math.max(0, cur + msg.delta)
-          if (next === cur) {
+          const at = this._runsPages.get(key)
+          if (at === undefined) {
             return
           }
-          this._pageState.set(key, { runsPage: next })
+          if (msg.delta === 1 && at.next !== "") {
+            at.before.push(at.next)
+          } else if (msg.delta === -1) {
+            at.before.pop()
+          }
           void this._refresh(key, args)
           return
         }
         if (msg.type === "itemClick" && msg.id) {
-          if (args.kind === "pipelineRuns") {
-            const runs = this._itemCache.get(key) ?? []
-            const run = runs.find((r) => String(r.id) === msg.id)
-            if (!run) {
-              return
-            }
-            this.openOrReveal(
-              {
-                kind: "pipelineRunDetail",
-                ctxKey: `run:${msg.id}`,
-                runId: msg.id,
-                pipelineName: String(run.pipeline_name ?? msg.id.slice(0, 8)),
-                status: run.status as PipelineRunStatus | undefined,
-              },
-              { drillDown: true, fromPanel: entry.panel },
-            )
+          if (args.kind === "workflowRuns") {
+            this._openRun(key, msg.id, entry.panel)
             return
           }
-          if (args.kind === "pipelineDefinitions") {
+          if (args.kind === "workflowDefinitions") {
             this.openOrReveal(
               {
-                kind: "pipelineDefinitionDetail",
-                ctxKey: `pipeline-def:${msg.id}`,
+                kind: "workflowDefinitionDetail",
+                ctxKey: `workflow-def:${msg.id}`,
                 name: msg.id,
               },
               { drillDown: true, fromPanel: entry.panel },
@@ -663,6 +528,56 @@ export class DetailPanelController implements vscode.Disposable {
 
     // Initial load — loud so the user sees the "Loading…" state.
     void this._refresh(key, args)
+  }
+
+  /** Opens a run listed in the panel under `key`. */
+  private _openRun(key: string, id: string, fromPanel: vscode.WebviewPanel): void {
+    const runs = (this._itemCache.get(key) ?? []) as WorkflowRunFromApi[]
+    const run = runs.find((r) => r.id === id)
+    if (run === undefined) {
+      return
+    }
+    this.openOrReveal(
+      {
+        kind: "workflowRunDetail",
+        ctxKey: `run:${run.id}`,
+        runId: run.id,
+        workflowName: run.workflow,
+        status: run.status,
+      },
+      { drillDown: true, fromPanel },
+    )
+  }
+
+  private async _workflowAction(
+    key: string,
+    args: PanelOpenArgs,
+    msg: WorkflowActionMsg,
+  ): Promise<void> {
+    await dispatchWorkflowAction(
+      {
+        cancel: async (id) => cancelWorkflowRun(id, await this.person()),
+        again: async (id) => runWorkflowAgain(id, await this.person()),
+        decide: async (id, approved) => decideWorkflowStep(id, approved, await this.person()),
+        confirm: async (prompt) => {
+          const answer = await vscode.window.showWarningMessage(prompt, { modal: true }, "Confirm")
+          return answer === "Confirm"
+        },
+        showInfo: (message) => {
+          void vscode.window.showInformationMessage(message)
+        },
+        showError: (message) => {
+          void vscode.window.showErrorMessage(message)
+        },
+        logError: (message) => {
+          this.extensionChannel.error("DetailPanelController: workflow action error", message)
+        },
+        refresh: () => {
+          void this._refresh(key, args)
+        },
+      },
+      msg,
+    )
   }
 
   /**
@@ -774,16 +689,14 @@ export class DetailPanelController implements vscode.Disposable {
         return `LLM Model: ${args.label}`
       case "llmModelsList":
         return "LLM Models"
-      case "pipelineRuns":
-        return `Pipeline runs · ${args.label}`
-      case "pipelineRunDetail":
-        return `Run · ${args.pipelineName} · ${args.runId.slice(0, 8)}`
-      case "pipelineStepDetail":
-        return `Step · ${args.pipelineName} · ${args.stepName}`
-      case "pipelineDefinitions":
-        return "Pipeline definitions"
-      case "pipelineDefinitionDetail":
-        return `Pipeline · ${args.name}`
+      case "workflowRuns":
+        return `Workflow runs · ${args.label}`
+      case "workflowRunDetail":
+        return `Run · ${args.workflowName} · ${args.runId.slice(0, 8)}`
+      case "workflowDefinitions":
+        return "All workflows"
+      case "workflowDefinitionDetail":
+        return `Workflow · ${args.name}`
       case "cartridge":
         return `Cartridge · ${args.label}`
       case "workers":
@@ -792,10 +705,10 @@ export class DetailPanelController implements vscode.Disposable {
   }
 
   private _refreshSecsForArgs(args: PanelOpenArgs): number | null {
-    if (args.kind === "events" || args.kind === "logs" || args.kind === "pipelineRuns") {
+    if (args.kind === "events" || args.kind === "logs" || args.kind === "workflowRuns") {
       return this.refreshSecondsProvider()
     }
-    if (args.kind === "pipelineRunDetail") {
+    if (args.kind === "workflowRunDetail") {
       return args.status !== undefined && TERMINAL_RUN_STATUSES.has(args.status)
         ? null
         : this.refreshSecondsProvider()
@@ -803,15 +716,10 @@ export class DetailPanelController implements vscode.Disposable {
     if (args.kind === "llmModel") {
       return null
     }
-    if (args.kind === "pipelineStepDetail") {
-      return null
-    }
-    if (args.kind === "pipelineDefinitions" || args.kind === "pipelineDefinitionDetail") {
+    if (args.kind === "workflowDefinitions" || args.kind === "workflowDefinitionDetail") {
       return null
     }
     if (args.kind === "workers") {
-      // Workers overview is live — auto-refresh on the same cadence
-      // the user picked for runs panels.
       return this.refreshSecondsProvider()
     }
     return null
@@ -844,7 +752,7 @@ export class DetailPanelController implements vscode.Disposable {
       this.panels.delete(oldestKey)
       this._argsCache.delete(oldestKey)
       this._itemCache.delete(oldestKey)
-      this._pageState.delete(oldestKey)
+      this._runsPages.delete(oldestKey)
     }
   }
 
@@ -857,7 +765,7 @@ export class DetailPanelController implements vscode.Disposable {
     this.panels.delete(key)
     this._argsCache.delete(key)
     this._itemCache.delete(key)
-    this._pageState.delete(key)
+    this._runsPages.delete(key)
   }
 
   private _nonce(): string {
@@ -901,7 +809,6 @@ export class DetailPanelController implements vscode.Disposable {
         extraSections,
         editConfig,
         dag,
-        dagIsRunDag,
         appHeader,
         appBody,
         appTarget,
@@ -919,7 +826,6 @@ export class DetailPanelController implements vscode.Disposable {
         extraSections,
         editConfig,
         dag,
-        dagIsRunDag,
         appHeader,
         appBody,
         appTarget,
@@ -972,7 +878,6 @@ export class DetailPanelController implements vscode.Disposable {
     extraSections?: Section[]
     editConfig?: EditConfig
     dag?: DagDescriptor
-    dagIsRunDag?: boolean
     appHeader?: AppHeader
     appBody?: AppBody
     appTarget?: AppTargetForm
@@ -1687,173 +1592,100 @@ export class DetailPanelController implements vscode.Disposable {
         }
       }
 
-      case "pipelineRuns": {
-        const status = args.statusKey as PipelineRunStatus
-        const runs = await fetchPipelineRuns({
-          status: [status],
-          limit: 100,
-        })
-        const panelKey = `${args.kind}:${args.ctxKey}`
-        this._itemCache.set(panelKey, runs as unknown as Record<string, unknown>[])
-        // Each status (running / pending / awaiting_event / ...) has its
-        // own renderer, so columns and cells are customisable per panel.
-        const renderer = pickRunListRenderer(status)
+      case "workflowRuns": {
+        const status = args.statusKey
+        const page = await fetchWorkflowRuns({ status, limit: 100 })
+        this._itemCache.set(`${args.kind}:${args.ctxKey}`, page.items)
         return {
-          rows: renderer.rows(runs),
-          columns: renderer.columns(),
+          rows: buildWorkflowRunsRows(page.items, status),
+          columns: workflowRunsColumns(status),
         }
       }
 
-      case "pipelineRunDetail": {
-        const [detail, definition] = await Promise.all([
-          fetchPipelineRunDetail(args.runId),
-          fetchPipelineDetail(args.pipelineName).catch((err: unknown) => {
-            this.extensionChannel.error(
-              `DetailPanelController: fetchPipelineDetail failed for run ${args.runId}`,
-              String(err),
-            )
-            return null
-          }),
-        ])
+      case "workflowRunDetail": {
+        const run = await fetchWorkflowRunDetail(args.runId)
         const key = `${args.kind}:${args.ctxKey}`
-        this._argsCache.set(key, { ...args, status: detail.status })
-        if (TERMINAL_RUN_STATUSES.has(detail.status)) {
+        this._argsCache.set(key, { ...args, status: run.status })
+        if (TERMINAL_RUN_STATUSES.has(run.status)) {
           const entry = this.panels.get(key)
           if (entry?.timer !== undefined) {
             clearInterval(entry.timer)
             entry.timer = undefined
           }
         }
-        const dag = definition !== null ? buildPipelineRunDag(detail, definition) : undefined
-        const argsSection = buildPipelineRunArgsSection(detail)
-        const extraSections: Section[] = []
-        if (argsSection !== undefined) {
-          extraSections.push(argsSection)
-        }
+        const argsSection = buildWorkflowRunArgsSection(run)
         return {
           rows: [],
           columns: [],
-          entityHeader: buildPipelineRunEntityHeader(detail),
-          extraSections,
-          dag,
-          dagIsRunDag: dag !== undefined,
+          entityHeader: buildWorkflowRunEntityHeader(run),
+          extraSections: [
+            ...(argsSection === undefined ? [] : [argsSection]),
+            buildWorkflowRunStepsSection(run),
+          ],
+          dag: buildWorkflowRunDag(run),
         }
       }
 
-      case "pipelineStepDetail": {
-        const detail = await fetchPipelineStepDetail(args.runId, args.stepName)
+      case "workflowDefinitions": {
         return {
-          rows: buildPipelineStepDetailHeaderRows(detail),
-          columns: pipelineStepDetailHeaderColumns(),
+          rows: buildWorkflowDefinitionsRows(await fetchWorkflows()),
+          columns: workflowDefinitionsColumns(),
         }
       }
 
-      case "pipelineDefinitions": {
-        const defs = await fetchPipelines()
+      case "workflowDefinitionDetail": {
         const panelKey = `${args.kind}:${args.ctxKey}`
-        this._itemCache.set(panelKey, defs as unknown as Record<string, unknown>[])
-        return {
-          rows: buildPipelineDefinitionsRows(defs),
-          columns: pipelineDefinitionsColumns(),
-          extraSections: [],
-        }
-      }
-
-      case "pipelineDefinitionDetail": {
-        const panelKey = `${args.kind}:${args.ctxKey}`
-        const pageSize = DetailPanelController.PIPELINE_RUNS_PAGE_SIZE
-        const page = this._pageState.get(panelKey)?.runsPage ?? 0
-        // Fetch one extra row beyond the page so we can tell if there is
-        // a next page without a separate count query.
-        const [detail, runs, source] = await Promise.all([
-          fetchPipelineDetail(args.name),
-          fetchPipelineRuns({
-            pipeline: args.name,
-            limit: pageSize + 1,
-            offset: page * pageSize,
-          }).catch((err: unknown) => {
-            this.extensionChannel.error(
-              `DetailPanelController: fetchPipelineRuns failed for ${args.name}`,
-              String(err),
-            )
-            return [] as PipelineRunSummaryFromApi[]
-          }),
-          fetchPipelineSource(args.name).catch((err: unknown) => {
-            this.extensionChannel.error(
-              `DetailPanelController: fetchPipelineSource failed for ${args.name}`,
-              String(err),
-            )
-            return ""
+        const before = this._runsPages.get(panelKey)?.before ?? []
+        const [detail, page] = await Promise.all([
+          fetchWorkflowDetail(args.name),
+          fetchWorkflowRuns({
+            workflow: args.name,
+            limit: DetailPanelController.WORKFLOW_RUNS_PAGE_SIZE,
+            before: before.at(-1),
           }),
         ])
-        const hasMore = runs.length > pageSize
-        const pageRuns = hasMore ? runs.slice(0, pageSize) : runs
-        const dag = buildPipelineDefinitionDag(detail)
-        // Cache run rows so the page-row click handler can map id → run.
-        this._itemCache.set(panelKey, pageRuns as unknown as Record<string, unknown>[])
+        this._runsPages.set(panelKey, { before, next: page.next })
+        this._itemCache.set(panelKey, page.items)
         return {
           rows: [],
           columns: [],
-          entityHeader: buildPipelineDefinitionEntityHeader(detail),
+          entityHeader: buildWorkflowEntityHeader(detail),
           extraSections: [
-            buildPipelineDefinitionTriggersSection(detail),
-            buildPipelineDefinitionRunsSection(pageRuns, page, pageSize, hasMore),
+            buildWorkflowTriggersSection(detail),
+            buildWorkflowRunsSection(page, before.length),
           ],
-          dag,
-          sourceCode: source,
+          dag: detail.definition === null ? EMPTY_DAG : buildWorkflowDag(detail.definition),
+          sourceCode: detail.body,
           sourceLanguage: "yaml",
         }
       }
 
       case "cartridge": {
-        // Four reads in parallel — detail + the two file lists + the
-        // pipeline registry. Cartridge pipeline files map to registry
-        // names through their on-disk path (loader stamps `source_path`
-        // on every PipelineSummary); the file basename alone is not
-        // enough — e.g. `journey/joiner.yaml` is `journey.joiner`,
-        // not `joiner`.
-        const [detail, pipelines, policies, allPipelines] = await Promise.all([
+        const [detail, workflows, policies] = await Promise.all([
           fetchCartridgeDetail(args.cartridgeId),
-          fetchCartridgePipelines(args.cartridgeId),
+          fetchWorkflows(),
           fetchCartridgePolicies(args.cartridgeId),
-          fetchPipelines().catch((err: unknown) => {
-            // The cartridge view should still render even if the
-            // pipeline registry is unreachable; clicks will just
-            // fall back to filename-derived names.
-            this.extensionChannel.error(
-              `DetailPanelController: fetchPipelines failed while building cartridge ${args.cartridgeId}`,
-              String(err),
-            )
-            return []
-          }),
         ])
-        const nameByPath = new Map<string, string>(
-          allPipelines
-            .filter((p) => typeof p.source_path === "string" && p.source_path.length > 0)
-            .map((p) => [p.source_path as string, p.name]),
-        )
         return {
           rows: [],
           columns: [],
           entityHeader: buildCartridgeEntityHeader(detail),
           extraSections: [
-            buildPipelinesSection(pipelines, nameByPath),
+            buildCartridgeWorkflowsSection(
+              workflows.filter((w) => w.cartridge === args.cartridgeId),
+            ),
             buildPoliciesSection(policies),
           ],
         }
       }
 
       case "workers": {
-        const panelKey = `${args.kind}:${args.ctxKey}`
-        const workers = await fetchWorkers()
-        // Cache the flat slot list so the row click handler can find
-        // the slot by worker_id and drill into its current run.
-        this._itemCache.set(panelKey, workers as unknown as Record<string, unknown>[])
+        const workers = await fetchWorkflowWorkers()
         return {
           rows: [],
           columns: [],
           entityHeader: buildWorkersOverviewHeader(workers),
-          extraSections: buildProcessSections(workers),
+          extraSections: buildWorkerSections(workers),
         }
       }
     }

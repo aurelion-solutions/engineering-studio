@@ -50,16 +50,6 @@ export function renderPanelHtml(args: RenderPanelHtmlArgs): string {
     #save-status { font-size: 0.85em; opacity: 0.7; min-width: 48px; text-align: right; }
     .extra-section { margin-top: 24px; }
     .extra-section-title { font-size: 0.8em; opacity: 0.6; text-transform: uppercase; letter-spacing: 0.05em; padding-bottom: 6px; border-bottom: 1px solid var(--vscode-panel-border, #444); margin-bottom: 4px; }
-    /* Collapsible section — wrapped in <details>/<summary>. Native
-       caret hidden; rotating ▸ supplied via ::before; clickable area
-       spans the whole summary row. */
-    .extra-section-collapsible { margin-top: 16px; }
-    .extra-section-collapsible > summary { list-style: none; cursor: pointer; padding: 6px 0; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--vscode-panel-border, #444); user-select: none; }
-    .extra-section-collapsible > summary::-webkit-details-marker { display: none; }
-    .extra-section-collapsible > summary::before { content: '▸'; display: inline-block; opacity: 0.55; font-size: 0.85em; transition: transform 120ms ease; width: 0.9em; text-align: center; }
-    .extra-section-collapsible[open] > summary::before { transform: rotate(90deg); }
-    .extra-section-collapsible > summary:hover { background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.04)); }
-    .extra-section-summary .extra-section-title-text { font-weight: 600; font-size: 0.9em; opacity: 0.85; }
     #app-target { display: none; margin: 18px 0 8px; }
     .target-head { display: flex; align-items: center; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--vscode-panel-border, #444); margin-bottom: 10px; }
     .target-head .extra-section-title-text { flex: 1; font-size: 0.8em; opacity: 0.6; text-transform: uppercase; letter-spacing: 0.05em; font-weight: normal; }
@@ -79,8 +69,6 @@ export function renderPanelHtml(args: RenderPanelHtmlArgs): string {
     .target-error { flex-basis: 100%; color: var(--vscode-errorForeground); font-size: 0.85em; }
     .target-error:empty { display: none; }
     .target-problem { opacity: 0.75; }
-    .extra-section-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-    .extra-section-chip { display: inline-block; padding: 1px 7px; font-size: 0.72em; font-weight: 500; line-height: 1.4; border-radius: 9px; background: var(--vscode-badge-background, rgba(120,140,160,0.18)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); opacity: 0.85; letter-spacing: 0.01em; }
     .extra-section-pagination { display: flex; align-items: center; gap: 12px; padding: 10px 0 4px; }
     .extra-section-pagination button { background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-input-border, #555); border-radius: 3px; padding: 3px 10px; font-family: inherit; font-size: 0.85em; cursor: pointer; opacity: 0.8; }
     .extra-section-pagination button:hover:not([disabled]) { opacity: 1; background: var(--vscode-toolbar-hoverBackground, rgba(255,255,255,0.06)); }
@@ -228,21 +216,14 @@ export function renderPanelHtml(args: RenderPanelHtmlArgs): string {
     .entity-header-field-badge[data-tone="employment"] { background: rgba(74,141,240,0.30); color: #9bbef5; }
     .entity-header-field-badge[data-tone="workload"]   { background: rgba(209,134,22,0.35); color: #ffb84d; }
     .entity-header-field-badge[data-tone="customer"]   { background: rgba(63,185,80,0.30); color: #7ee2b6; }
-    /* Pipeline run status tones — keyed by RunStatus values from
-       aurelion-backplane/internal/core/orchestrator/model.go. */
-    .entity-header-field-badge[data-tone="pending"]        { background: rgba(160,160,160,0.25); color: #c8c8c8; }
+    /* The status of a workflow run, then what started it. */
     .entity-header-field-badge[data-tone="running"]        { background: rgba(74,141,240,0.30); color: #9bbef5; }
-    .entity-header-field-badge[data-tone="awaiting_event"] { background: rgba(204,121,0,0.30);  color: #ffb84d; }
-    .entity-header-field-badge[data-tone="cancelling"]     { background: rgba(204,121,0,0.30);  color: #ffb84d; }
+    .entity-header-field-badge[data-tone="waiting"]        { background: rgba(204,121,0,0.30);  color: #ffb84d; }
     .entity-header-field-badge[data-tone="completed"]      { background: rgba(63,185,80,0.30);  color: #7ee2b6; }
     .entity-header-field-badge[data-tone="failed"]         { background: rgba(248,81,73,0.30);  color: #ff8b8e; }
-    .entity-header-field-badge[data-tone="failed_timeout"] { background: rgba(248,81,73,0.30);  color: #ff8b8e; }
     .entity-header-field-badge[data-tone="cancelled"]      { background: rgba(120,120,120,0.30); color: #b5b5b5; }
-    /* Trigger source tones — http/mq/schedule/retry. */
-    .entity-header-field-badge[data-tone="http"]     { background: rgba(74,141,240,0.30); color: #9bbef5; }
-    .entity-header-field-badge[data-tone="mq"]       { background: rgba(196,113,237,0.30); color: #d9a6ff; }
+    .entity-header-field-badge[data-tone="event"]    { background: rgba(196,113,237,0.30); color: #d9a6ff; }
     .entity-header-field-badge[data-tone="schedule"] { background: rgba(63,185,80,0.30); color: #7ee2b6; }
-    .entity-header-field-badge[data-tone="retry"]    { background: rgba(204,121,0,0.30); color: #ffb84d; }
     .ts-input { opacity: 1; transition: opacity 0.12s ease-out; }
     .ts-input.is-empty { opacity: 0.45; }
     .ts-input.is-empty:focus, .ts-input.is-empty:hover { opacity: 0.85; }

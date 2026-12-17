@@ -6,6 +6,8 @@ A [Visual Studio Code](https://code.visualstudio.com/) extension that integrates
 
 - **Applications tree** (Aurelion activity bar): applications from `GET /api/v0/applications`; a click opens the application panel, which lists the connectors matching its tags. **Add application…** in the view title creates one, **Delete application…** in its context menu deletes it.
 - **Connectors tree**: every registered connector (`GET /api/v0/connector-instances`) with its kind, tags and online state. **Edit tags…** replaces its tags, **Remove connector…** deletes its registration.
+- **Workflows tree**: runs by status, **All workflows** and **Workers**. A workflow opens as a graph of its steps; a run shows every step's status, arguments, result and error, and is cancelled, run again, approved or refused from its panel. A workflow is started from the view title.
+- **Workflow files**: `**/workflows/*.yaml`, GitHub's own left out, get completion and checks from the backplane's schema (needs the [YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml)).
 - **Log streaming**: `Aurelion: Show logs for application…` and `Aurelion: Toggle log streaming for application` commands open a native `OutputChannel` per app — searchable with `Cmd+F`, copy-pasteable, no webview overhead.
 - **Backplane switcher**: the status bar shows the backplane in use (`$(server-environment) lima`); a click, or `Aurelion: Switch backplane`, lists the backplanes in the settings and makes the chosen one current.
 - **Status bar**: shows `$(plug) N apps`; switches to `$(warning) Aurelion backplane unreachable` on failed refresh; click reveals the Applications view.
@@ -49,7 +51,7 @@ Every backplane is checked, not only the one in use. A `current_backplane` that 
 - [VS Code](https://code.visualstudio.com/) **1.90** or newer (see `engines.vscode` in `package.json`).
 - [Node.js](https://nodejs.org/) **18** or newer (current LTS recommended; `fetch` in the extension host).
 - [pnpm](https://pnpm.io/) **10** (version is pinned in `package.json` → `packageManager`). Enable [Corepack](https://nodejs.org/api/corepack.html) with `corepack enable`; pnpm will be used automatically when you run `pnpm install` in this folder.
-- **Aurelion Platform API** reachable at the configured base URL (e.g. local `uvicorn` for **aurelion-kernel**).
+- A running [backplane](https://github.com/aurelion-solutions/backplane) at the address in the settings.
 
 ## Usage
 
@@ -98,12 +100,9 @@ output channel instead.
 
 ### Run the extension (debug)
 
-With the **monorepo root** (`code`) open as the workspace (not this folder alone):
-
-1. Run `pnpm install` once inside `aurelion-engineering-studio` (see above).
-2. Open **Run and Debug** and select **Aurelion:Engineering Studio Extension**, or focus that configuration and press **F5**.
-
-Launch and watch tasks live in **`.vscode/` at the repository root** next to this package.
+```bash
+code --extensionDevelopmentPath="$PWD"
+```
 
 A new **[Extension Development Host]** window opens with the extension loaded. Use the **Aurelion** activity bar entry and the **Applications** view.
 
@@ -121,7 +120,7 @@ or
 pnpm run package
 ```
 
-This produces `aurelion-engineering-studio-0.1.0.vsix` (version from `package.json`). Install via **Extensions → … → Install from VSIX…**.
+This produces `aurelion-engineering-studio-<version>.vsix` (version from `package.json`). Install via **Extensions → … → Install from VSIX…**.
 
 Publishing to the Marketplace requires a publisher account and the `publisher` field in `package.json`; see the [publishing documentation](https://code.visualstudio.com/api/working-with-extensions/publishing-extension). The manifest includes a **128×128** PNG `icon`, `galleryBanner` (store page header), and `license` as recommended for the gallery.
 
@@ -133,6 +132,8 @@ Publishing to the Marketplace requires a publisher account and the `publisher` f
 | `src/api/` | HTTP client and DTOs for Platform API entities |
 | `src/integrations/applications/` | `ApplicationsTreeDataProvider`, its mapper and display strings |
 | `src/integrations/connectors/` | `ConnectorsTreeDataProvider` and the pure helpers for its rows and tag input |
+| `src/integrations/workflows/` | `WorkflowsTreeDataProvider`, run statuses, the start form's model and the YAML schema |
+| `src/panels/` | Detail and start panels, with a renderer per kind of object |
 | `src/integrations/logs/` | `LogChannelRegistry` + `LogStreamer` for per-app `OutputChannel` log streaming |
 | `src/integrations/statusBar/` | `StatusBarController` + `computeConnectorSummary` helper |
 | `src/integrations/commands/` | Type-guards (`guards.ts`) for context-menu command arguments |
@@ -144,7 +145,6 @@ Publishing to the Marketplace requires a publisher account and the `publisher` f
 | `tsconfig.json` | Strict TypeScript, `outDir`: `out` |
 | `biome.jsonc` | Formatter and lint rules |
 | `.vscodeignore` | Files excluded when packaging with `vsce` |
-| `../.vscode/` | Debug launch and tasks for this extension (monorepo root) |
 
 ## Conventions
 

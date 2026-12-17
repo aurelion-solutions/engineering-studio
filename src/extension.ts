@@ -1,4 +1,5 @@
 import * as fs from "node:fs"
+import * as os from "node:os"
 import * as vscode from "vscode"
 import { BACKPLANE_SETTING } from "./api/backplanes"
 import { describeFailure } from "./api/errors"
@@ -46,11 +47,11 @@ import { LogDocumentContentProvider } from "./integrations/logs/contentProvider"
 import { LogStreamer } from "./integrations/logs/streamer"
 import { LOGS_SCHEME } from "./integrations/logs/uri"
 import { LogsLevelsTreeDataProvider } from "./integrations/logsLevels/tree"
-import { LiveSchemaCache } from "./integrations/pipelines/schema/liveSchemaCache"
-import { fetchLivePipelineSchema } from "./integrations/pipelines/schema/liveSchemaFetcher"
-import * as yamlSchemaContributor from "./integrations/pipelines/schema/yamlSchemaContributor"
-import { PipelinesTreeDataProvider } from "./integrations/pipelines/tree"
 import { StatusBarController } from "./integrations/statusBar/controller"
+import { LiveSchemaCache } from "./integrations/workflows/schema/liveSchemaCache"
+import { fetchLiveWorkflowSchema } from "./integrations/workflows/schema/liveSchemaFetcher"
+import * as yamlSchemaContributor from "./integrations/workflows/schema/yamlSchemaContributor"
+import { WorkflowsTreeDataProvider } from "./integrations/workflows/tree"
 import { DetailPanelController } from "./panels/DetailPanelController"
 import { InferencePanelController } from "./panels/InferencePanelController"
 import { TriggerRunPanelController } from "./panels/TriggerRunPanelController"
@@ -70,6 +71,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // ─── Detail panel controller ─────────────────────────────────────────────────
   const detailPanels = new DetailPanelController({
     extensionChannel,
+    person: currentPerson,
     extensionUri: context.extensionUri,
     refreshSecondsProvider: () =>
       Math.max(
@@ -134,14 +136,14 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(lakeTreeView)
   context.subscriptions.push(lakeProvider)
 
-  // ─── Pipelines tree (status buckets + Workers entry) ─────────────────────────
-  const pipelinesProvider = new PipelinesTreeDataProvider()
-  const pipelinesTreeView = vscode.window.createTreeView(
-    "aurelion.engineeringStudio.pipelinesView",
-    { treeDataProvider: pipelinesProvider },
+  // ─── Workflows tree ─────────────────────────
+  const workflowsProvider = new WorkflowsTreeDataProvider()
+  const workflowsTreeView = vscode.window.createTreeView(
+    "aurelion.engineeringStudio.workflowsView",
+    { treeDataProvider: workflowsProvider },
   )
-  context.subscriptions.push(pipelinesTreeView)
-  context.subscriptions.push(pipelinesProvider)
+  context.subscriptions.push(workflowsTreeView)
+  context.subscriptions.push(workflowsProvider)
 
   // ─── Cartridges tree ──────────────────────────────────────────────────────────
   const cartridgesProvider = new CartridgesTreeDataProvider(extensionChannel)
@@ -172,14 +174,14 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(estateTreeView)
   context.subscriptions.push(estateProvider)
 
-  // ─── Live pipeline schema merge ───────────────────────────────────────────────
-  // Bundled schema loaded once at activation (25d-1 drift guard keeps it valid).
-  const bundledSchemaPath = context.asAbsolutePath("schemas/aurelion-pipeline.schema.json")
+  // ─── Live workflow schema merge ───────────────────────────────────────────────
+  // Bundled schema loaded once at activation.
+  const bundledSchemaPath = context.asAbsolutePath("schemas/aurelion-workflow.schema.json")
   let bundledSchema: unknown
   try {
     bundledSchema = JSON.parse(fs.readFileSync(bundledSchemaPath, "utf8")) as unknown
   } catch (err: unknown) {
-    extensionChannel.warn(`pipeline_schema.bundled_schema_unreadable error=${String(err)}`)
+    extensionChannel.warn(`workflow_schema.bundled_schema_unreadable error=${String(err)}`)
     bundledSchema = {}
   }
 
@@ -198,18 +200,18 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const refreshLiveSchema = async (): Promise<void> => {
     const apiBaseUrl = getApiBaseUrl()
-    const result = await fetchLivePipelineSchema(apiBaseUrl)
+    const result = await fetchLiveWorkflowSchema(apiBaseUrl)
     if (result.ok) {
       liveCache.setLive(result.schema)
       contributor.notifyChanged()
       extensionChannel.info(
-        `pipeline_schema.live_override_applied apiBaseUrl=${redactUrl(apiBaseUrl)} sizeBytes=${result.sizeBytes}`,
+        `workflow_schema.live_override_applied apiBaseUrl=${redactUrl(apiBaseUrl)} sizeBytes=${result.sizeBytes}`,
       )
     } else {
       liveCache.clearLive()
       contributor.notifyChanged()
       extensionChannel.warn(
-        `pipeline_schema.fallback apiBaseUrl=${redactUrl(apiBaseUrl)} reason=${result.reason}`,
+        `workflow_schema.fallback apiBaseUrl=${redactUrl(apiBaseUrl)} reason=${result.reason}`,
       )
     }
   }
@@ -234,6 +236,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // ─── Trigger run panel controller ────────────────────────────────────────────
   const triggerRunPanels = new TriggerRunPanelController({
     extensionChannel,
+    person: currentPerson,
     extensionUri: context.extensionUri,
   })
   context.subscriptions.push(triggerRunPanels)
@@ -271,16 +274,7 @@ export function activate(context: vscode.ExtensionContext): void {
   setAuth(
     async () => {
       try {
-        const { current } = getBackplanes()
-        if (!current.issuer) return undefined
-        const session = await vscode.authentication.getSession(
-          AUTH_PROVIDER_ID,
-          [backplaneScope(current.name)],
-          {
-            silent: true,
-          },
-        )
-        return session?.accessToken
+        return (await currentSession())?.accessToken
       } catch {
         return undefined
       }
@@ -332,7 +326,7 @@ export function activate(context: vscode.ExtensionContext): void {
     eventsTreeView as vscode.TreeView<unknown>,
     logsLevelsTreeView as vscode.TreeView<unknown>,
     lakeTreeView as vscode.TreeView<unknown>,
-    pipelinesTreeView as vscode.TreeView<unknown>,
+    workflowsTreeView as vscode.TreeView<unknown>,
     cartridgesTreeView as vscode.TreeView<unknown>,
     llmTreeView as vscode.TreeView<unknown>,
   ]
@@ -392,8 +386,8 @@ export function activate(context: vscode.ExtensionContext): void {
   )
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("aurelion.refreshPipelines", () => {
-      pipelinesProvider.refresh()
+    vscode.commands.registerCommand("aurelion.refreshWorkflows", () => {
+      workflowsProvider.refresh()
     }),
   )
 
@@ -643,20 +637,6 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   )
 
-  // Palette-hidden commands — dispatch happens exclusively through the panel
-  // webview message handler (pipelineAction). Registered here only to satisfy
-  // the package.json ↔ activate completeness gate.
-  context.subscriptions.push(
-    vscode.commands.registerCommand("aurelion.cancelPipelineRun", () => {
-      // no-op: invoked only via panel webview message, not the command palette
-    }),
-  )
-  context.subscriptions.push(
-    vscode.commands.registerCommand("aurelion.retryPipelineRun", () => {
-      // no-op: invoked only via panel webview message, not the command palette
-    }),
-  )
-
   context.subscriptions.push(
     vscode.commands.registerCommand("aurelion.openInferencePanel", () => {
       inferencePanels.openOrReveal()
@@ -664,7 +644,7 @@ export function activate(context: vscode.ExtensionContext): void {
   )
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("aurelion.triggerPipelineRun", () => {
+    vscode.commands.registerCommand("aurelion.triggerWorkflowRun", () => {
       triggerRunPanels.openOrReveal()
     }),
   )
@@ -875,7 +855,7 @@ export function activate(context: vscode.ExtensionContext): void {
     inferencePanels.notifyApiBaseChanged()
     triggerRunPanels.notifyApiBaseChanged()
     lakeProvider.refresh()
-    pipelinesProvider.refresh()
+    workflowsProvider.refresh()
     void cartridgesProvider.refresh()
     void connectorsProvider.refresh()
     void refreshLiveSchema()
@@ -915,6 +895,20 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {}
+
+/** The sign-in to the backplane in use, if there is one. */
+async function currentSession(): Promise<vscode.AuthenticationSession | undefined> {
+  const { current } = getBackplanes()
+  if (!current.issuer) return undefined
+  return vscode.authentication.getSession(AUTH_PROVIDER_ID, [backplaneScope(current.name)], {
+    silent: true,
+  })
+}
+
+/** Who acts on a workflow: the person signed in, else the user of this machine. */
+async function currentPerson(): Promise<string> {
+  return (await currentSession())?.account.id ?? os.userInfo().username
+}
 
 /**
  * Asks, step by step, what a new application is called and which
